@@ -16,21 +16,22 @@ const deployment = JSON.parse(
   readFileSync(resolve(deploymentsDir, `${chainName}.json`), "utf8"),
 ) as Deployments;
 
-// PONDER_RPC_URL wins (comma-separated list = failover pool, rotated by Ponder when one
-// endpoint throttles); otherwise RPC_URL; local falls back to the Anvil default. NOTE: never
-// point the indexer at an Alchemy Free endpoint — that plan caps eth_getLogs at a 10-block
-// range, which structurally floods the backfill (see .env.example for validated endpoints).
+// Sepolia: PONDER_RPC_URL wins (comma-separated list = failover pool, rotated by Ponder when
+// one endpoint throttles), then RPC_URL, then SEPOLIA_RPC_URL. Local: RPC_URL, else the Anvil
+// default — PONDER_RPC_URL is ignored so the Sepolia pool shipped in .env.example never
+// hijacks a local run. NOTE: never point the indexer at an Alchemy Free endpoint — that plan
+// caps eth_getLogs at a 10-block range, which structurally floods the backfill.
 const rpcEnv =
-  process.env.PONDER_RPC_URL ??
-  process.env.RPC_URL ??
-  (chainName === "sepolia" ? process.env.SEPOLIA_RPC_URL : "http://127.0.0.1:8545");
+  chainName === "sepolia"
+    ? (process.env.PONDER_RPC_URL ?? process.env.RPC_URL ?? process.env.SEPOLIA_RPC_URL)
+    : (process.env.RPC_URL ?? "http://127.0.0.1:8545");
 
 if (!rpcEnv) {
   throw new Error("PONDER_RPC_URL (or RPC_URL / SEPOLIA_RPC_URL) is required when CHAIN_NAME=sepolia");
 }
 const rpc = rpcEnv.split(",").map((url) => url.trim()).filter(Boolean);
 
-// Every source shares the same deploy block — no event predates the genesis deploy (trap #6).
+// Every source shares the same deploy block — no event predates the genesis deploy.
 const startBlock = deployment.startBlock;
 
 export default createConfig({
