@@ -1,0 +1,3 @@
+# LF everywhere, whatever the OS: forge fmt expects LF, and shell-sourced files (.env*)
+# must not carry a trailing \r. Binary files are detected automatically.
+* text=auto eol=lf
