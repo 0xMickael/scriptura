@@ -42,9 +42,10 @@ export interface Config {
   /** Abuse limits on the public endpoints, or null when disabled. */
   rateLimits: RateLimits | null;
   /**
-   * Fastify `trustProxy`: false when clients connect directly; true (or a hop count) behind a
-   * hosting proxy, so the client IP — the rate-limit key — is read from X-Forwarded-For
-   * instead of being the proxy's own address for everyone.
+   * Fastify `trustProxy`: false when clients connect directly; the proxy hop count behind a
+   * hosting proxy (3 on Render), so the client IP — the rate-limit key — is read from
+   * X-Forwarded-For instead of being the proxy's own address for everyone. `true` trusts the
+   * leftmost entry, which a client can forge to dodge the per-IP limits.
    */
   trustProxy: boolean | number;
   deployments: Deployments;
