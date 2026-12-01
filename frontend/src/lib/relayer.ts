@@ -140,9 +140,14 @@ export function describeRelayerError(error: unknown): string {
   if (!(error instanceof RelayerError)) {
     return error instanceof Error ? error.message : "Unknown error";
   }
+  // A gateway error without the relayer's JSON body: the hosting proxy answered while the
+  // (free, sleeping) instance was still spinning up.
+  if (error.code === "unknown_error" && [502, 503, 504].includes(error.httpStatus)) {
+    return "The relayer is still starting up — retry in a few seconds.";
+  }
   switch (error.code) {
     case "network_error":
-      return "Relayer unreachable (is the service running?).";
+      return "Relayer unreachable — it may still be waking up; retry in a few seconds.";
     case "invalid_request":
       return "Invalid request.";
     case "invalid_signature":

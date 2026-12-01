@@ -7,7 +7,7 @@ function ts(sec: string): string {
 }
 
 function Unavailable() {
-  return <p className="muted">Indexer unavailable (start the Ponder indexer).</p>;
+  return <p className="muted">History not available yet — the indexer is starting up or unreachable.</p>;
 }
 
 export function PaymentsList({ rows, empty }: { rows: PaymentRow[] | undefined; empty?: string }) {
