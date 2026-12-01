@@ -166,6 +166,10 @@ export function describeRelayerError(error: unknown): string {
       return "RPC error on the relayer.";
     case "submission_failed":
       return "Submission failed (is the relayer out of gas?).";
+    case "rate_limited":
+      return "Too many requests from your connection — wait a bit, then retry.";
+    case "faucet_daily_cap":
+      return "Today's onboarding limit is reached — please come back tomorrow.";
     default:
       return error.message;
   }
