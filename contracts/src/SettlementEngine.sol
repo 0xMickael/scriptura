@@ -28,9 +28,10 @@ interface IStableIssuer {
 /// @dev Stateless apart from intent nonces: banks are validated against the CentralBank
 ///      registry per call, deposit tokens discovered via `CommercialBank.depositToken()`.
 ///      Intent nonces are sequential per payer (OZ Nonces); they deliberately differ from
-///      sEUR's random EIP-3009 nonces (trap #3) — do not unify the two systems.
+///      sEUR's random EIP-3009 nonces — do not unify the two systems.
 contract SettlementEngine is EIP712, Nonces {
-    /// @notice A client-signed payment order. Field order matches CLAUDE.md.
+    /// @notice A client-signed payment order. Field order is part of the signed EIP-712
+    ///         type, mirrored byte-for-byte by the relayer and the frontend.
     /// @dev `nonce` must equal `nonces(from)` at execution time (sequential, anti-replay);
     ///      `deadline` is the last valid UNIX timestamp, inclusive (ERC20Permit semantics).
     struct PaymentIntent {
@@ -176,9 +177,9 @@ contract SettlementEngine is EIP712, Nonces {
         _settle(stableCo, stableCoBank, toBank, to, amount);
     }
 
-    /// @dev Settlement core, shared history: served the Phase 2 direct path, now reached
-    ///      through `executeIntent` (client payments) and `settleTo/FromStable` (StableCo
-    ///      composition — Phase 4's restricted entry points, a contract cannot ECDSA-sign).
+    /// @dev Settlement core, reached through `executeIntent` (client payments) and
+    ///      `settleTo/FromStable` (StableCo composition — restricted entry points, since a
+    ///      contract cannot ECDSA-sign).
     ///      Checks-effects-interactions: all external calls target trusted system
     ///      contracts validated against the CentralBank registry.
     function _settle(address from, address fromBank, address toBank, address to, uint256 amount) internal {
@@ -201,7 +202,7 @@ contract SettlementEngine is EIP712, Nonces {
 
         // Hard (physical) constraint: the paying bank settles in central bank money it
         // actually holds. This is the ILLIQUID state — the only thing that ever blocks a
-        // payment (trap #4). Explicit pre-check for a readable error; the wcbdc.settle
+        // payment. Explicit pre-check for a readable error; the wcbdc.settle
         // below would revert regardless.
         uint256 available = wcbdc.balanceOf(fromBank);
         if (available < amount) revert InsufficientReserves(fromBank, amount, available);

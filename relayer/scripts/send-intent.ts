@@ -119,7 +119,7 @@ if (replay.idempotent !== true || replay.txHash !== first.txHash) {
 console.log("idempotency check OK");
 
 /*//////////////////////////////////////////////////////////////
-              PHASE 4 — sEUR MINT + GASLESS P2P
+              sEUR MINT + GASLESS P2P
 //////////////////////////////////////////////////////////////*/
 
 const seurBalances = async (label: string) => {

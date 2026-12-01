@@ -1,3 +1,4 @@
+import rateLimit from "@fastify/rate-limit";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   BaseError,
@@ -12,6 +13,7 @@ import {
 import { commercialBankAbi, seurAbi, settlementEngineAbi, stableCoAbi } from "./abi.js";
 import type { ChainContext } from "./chain.js";
 import type { Config } from "./config.js";
+import { FaucetBudget } from "./faucetBudget.js";
 import { checkFunds } from "./fundCheck.js";
 import type { IdempotencyCache } from "./idempotency.js";
 import {
@@ -84,13 +86,32 @@ function nowSeconds(): bigint {
   return BigInt(Math.floor(Date.now() / 1000));
 }
 
-export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
+export async function registerRoutes(app: FastifyInstance, ctx: RouteContext): Promise<void> {
   const { cfg, cache } = ctx;
   const { publicClient, walletClient, account } = ctx.chain;
   const engine = cfg.deployments.settlementEngine;
   const stableCo = cfg.deployments.stableCo;
   const seur = cfg.deployments.seur;
   const chainId = cfg.deployments.chainId;
+
+  // Abuse limits (public demo). Per-IP limits run in the plugin's onRequest hook, before body
+  // parsing, so even malformed requests count; the faucet's global daily budget is spent only
+  // on onboardings that actually get submitted.
+  const limits = cfg.rateLimits;
+  if (limits) {
+    await app.register(rateLimit, {
+      global: false,
+      // Same shape as every other relayer error, so the frontend maps it to a message.
+      errorResponseBuilder: (_request, context) => ({
+        statusCode: 429,
+        error: "rate_limited",
+        message: `Too many requests, retry in ${context.after}`,
+      }),
+    });
+  }
+  const faucetBudget = limits ? new FaucetBudget(limits.faucetPerDay) : undefined;
+  const faucetRouteLimit = limits ? { max: limits.faucetPerIpPerDay, timeWindow: 24 * 60 * 60 * 1000 } : false;
+  const intentRouteLimit = limits ? { max: limits.intentPerIpPerMinute, timeWindow: 60 * 1000 } : false;
 
   // One transaction in flight at a time: submissions are chained on this promise so two
   // intents can never race for the same relayer nonce (belt to the nonceManager's
@@ -238,7 +259,7 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
    * one-shot-per-address guard limits each wallet to a single onboarding. Shares the
    * relayer's send queue with /intent so both never race for the relayer nonce.
    */
-  app.post("/faucet", async (request, reply) => {
+  app.post("/faucet", { config: { rateLimit: faucetRouteLimit } }, async (request, reply) => {
     const parsed = faucetRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_request", details: parsed.error.issues });
@@ -266,10 +287,17 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       return reply.code(502).send({ error: "rpc_error" });
     }
 
+    // Global daily budget: reserved only once the onboarding is known to succeed, so
+    // rejected requests (409, 400) never consume it; given back if submission fails.
+    if (faucetBudget && !faucetBudget.tryConsume()) {
+      return reply.code(429).send({ error: "faucet_daily_cap" });
+    }
+
     try {
       const txHash = await enqueue(() => walletClient.writeContract(simulation.request));
       return reply.code(200).send({ status: "submitted", txHash, bank, client, amount: cfg.faucetAmount.toString() });
     } catch (error) {
+      faucetBudget?.release();
       request.log.error(error);
       return reply.code(502).send({ error: "submission_failed" });
     }
@@ -278,10 +306,10 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
   /**
    * The single business endpoint: accepts a client-signed message and relays it. Every
    * check before submission exists only to avoid wasting gas on doomed transactions —
-   * authorization lives on-chain (trap #7). The discriminated union routes the four kinds:
+   * authorization lives on-chain. The discriminated union routes the four kinds:
    * payments (engine), sEUR mint/redeem (StableCo), and gasless sEUR P2P (EIP-3009).
    */
-  app.post("/intent", async (request, reply) => {
+  app.post("/intent", { config: { rateLimit: intentRouteLimit } }, async (request, reply) => {
     const parsed = intentRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_request", details: parsed.error.issues });

@@ -10,12 +10,12 @@ import {DepositToken} from "../src/DepositToken.sol";
 ///         against an existing deployment). Every step checks on-chain state first, so
 ///         re-running never double-registers, double-credits or over-funds.
 abstract contract GenesisSeed is Script {
-    // Genesis constants — see CLAUDE.md "Constants" (recalibrated 2026-06-10)
+    // Genesis deposits: 4M per bank against 500k wCBDC reserves = 12.5% initial ratio
+    // (threshold 10%) — see docs/design.md, "Three kinds of money".
     uint256 internal constant DEP_CLIENT_1 = 2_400_000e6; // alice1 / bob1
     uint256 internal constant DEP_CLIENT_2 = 1_600_000e6; // alice2 / bob2
 
-    // sETH funding targets (top-up semantics). Relayer amount is a Phase 3 free choice;
-    // operator/client amounts come from CLAUDE.md "Constants".
+    // sETH funding targets (top-up semantics): gas for each actor's role.
     uint256 internal constant RELAYER_FUNDING = 0.1 ether;
     uint256 internal constant OPERATOR_FUNDING = 0.05 ether;
     uint256 internal constant CLIENT_FUNDING = 0.02 ether;
@@ -38,9 +38,8 @@ abstract contract GenesisSeed is Script {
 
     /// @notice Keys of the EOAs that broadcast during deploy/seed. Clients and the relayer
     ///         never broadcast here, so their private keys stay out of these scripts.
-    /// @dev The StableCo operator joined this set in Phase 4: it signs the StableCo
-    ///      deployment (and pause() at runtime), so it became a server-signing role with
-    ///      its own *_PK — consistent with the individual-keys model.
+    /// @dev The StableCo operator signs the StableCo deployment (and pause() at runtime),
+    ///      so it is a server-signing role with its own *_PK, like the other operators.
     struct OperatorKeys {
         uint256 deployer;
         uint256 bankAOperator;

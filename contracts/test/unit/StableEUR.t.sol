@@ -5,8 +5,8 @@ import {Test} from "forge-std/Test.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 import {StableEUR} from "../../src/StableEUR.sol";
 
-/// @notice Unit tests for the sEUR token: 6 decimals, role-gated mint/burn (no EOA minter,
-///         trap #2), the two P2P paths (plain transfer + EIP-3009), and the full EIP-3009
+/// @notice Unit tests for the sEUR token: 6 decimals, role-gated mint/burn (no EOA minter),
+///         the two P2P paths (plain transfer + EIP-3009), and the full EIP-3009
 ///         surface (transfer/receive/cancel, window, replay, wrong signer).
 contract StableEURTest is Test {
     StableEUR internal seur;
@@ -82,7 +82,7 @@ contract StableEURTest is Test {
     }
 
     function test_RevertWhen_NonMinterMints() public {
-        // Trap #2: no EOA can mint. Even a random caller is rejected.
+        // No EOA can mint. Even a random caller is rejected.
         vm.expectRevert(
             abi.encodeWithSelector(
                 IAccessControl.AccessControlUnauthorizedAccount.selector, address(this), seur.MINTER_ROLE()

@@ -1,293 +1,187 @@
 # Architecture
 
-> How Two-Tier Money is built: the on-chain contracts, the three off-chain services, the
-> flows that tie them together, and the operational choices (keys, chains, RPC). For the
-> monetary rationale see [monetary-design.md](monetary-design.md); for per-contract
-> reference see [contracts.md](contracts.md); deep dives:
-> [frontend.md](frontend.md), [indexer.md](indexer.md), [threat-model.md](threat-model.md).
+How the system works, from the contracts to the hosted services. The reasons behind each
+choice are in [decisions.md](decisions.md).
 
----
-
-## 1. System overview
-
-```
-              MetaMask (client keys: EIP-712/3009 signing · operator direct txs)
-                                       │
-                       ┌───────────────┴────────────────┐
-                       │  Frontend — Vite + React/wagmi │  :5173
-                       │  5 role views · read-only mode │
-                       └──┬────────────┬────────────┬───┘
-             POST /intent │            │ GET /…     │ live reads (viem)
-             POST /faucet │            │            │
-                ┌─────────▼──────┐  ┌──▼──────────┐ │
-                │ Relayer        │  │ Indexer     │ │
-                │ Fastify + viem │  │ Ponder+Hono │ │
-                │ :3001 stateless│  │ :42069      │ │
-                └─────────┬──────┘  └──▲──────────┘ │
-                    txs   │            │ eth_getLogs│
-                          ▼            │            ▼
-       ┌───────────────────────────────┴──────────────────────────┐
-       │        Chain (Anvil dev / Sepolia live) — source of truth │
-       │   CentralBank──wCBDC    Bank A──DEP-A    Bank B──DEP-B    │
-       │   SettlementEngine      StableCo──sEUR                    │
-       └───────────────────────────────────────────────────────────┘
+```text
+contracts/   Solidity: 7 contracts, Foundry tests, deploy scripts
+relayer/     Node + Fastify + viem: submits signed messages, pays the gas
+indexer/     Ponder + Hono: contract events → history tables and a REST API
+frontend/    React + wagmi/viem: static site, five dashboards
+deployments/ the deployed addresses, read by the three services
 ```
 
-Three long-running services (three terminals: `make relayer / indexer / front`)
-around one chain. **There is no database anywhere**: the relayer is stateless and re-derives
-everything at boot from the chain and `deployments/<chain>.json`; the indexer's store is a
-*derived, rebuildable* projection of event logs; the frontend keeps state in the wallet,
-chain reads and React state only (no localStorage).
-
-## 2. On-chain layer
-
-### 2.1 Contracts — 7 source files, 9 deployed instances
-
-| Contract | Instances | Responsibility |
-|---|---|---|
-| `CentralBank` | 1 | Owns all wCBDC admin: bank allowlist, M0 issuance (genesis only in V1), regulatory ratio threshold (10%), engine wiring |
-| `WCBDC` | 1 | Restricted ERC-20 (M0): only allowlisted banks hold it; `settle()` moves reserves without allowance (engine's `SETTLER_ROLE`) |
-| `CommercialBank` | 2 (A, B) | Holds wCBDC reserves (`reserves() == wcbdc.balanceOf(this)`), client registry, `freeze()/unfreeze()`, faucet onboarding, owns its DepositToken |
-| `DepositToken` | 2 (DEP-A, DEP-B) | Restricted ERC-20 (M1): `_update` hook requires registered clients at both ends; Pausable by its bank |
-| `SettlementEngine` | 1 | The core: verifies EIP-712 `PaymentIntent`s and executes intrabank book transfers or atomic interbank settlement; restricted composition entry points for StableCo |
-| `StableCo` | 1 | Reserve vault: verifies `MintIntent`/`RedeemIntent`, composes settlement + sEUR mint/burn atomically; client of Bank A; operator can only pause |
-| `StableEUR` | 1 | Permissionless ERC-20 (sEUR) + full EIP-3009 (`transferWithAuthorization` / `receiveWithAuthorization` / `cancelAuthorization`) |
-
-All tokens use 6 decimals. Contract addresses are never hardcoded: everything reads
-`deployments/<chain>.json`, written by the deploy script.
-
-### 2.2 Atomic wiring pattern
-
-Every institution deploys its own token **in its constructor**: `CentralBank` deploys
-wCBDC, each `CommercialBank` deploys its DepositToken, `StableCo` deploys sEUR. The token
-is born with its institution as sole admin — there is no configuration window in which a
-third party could hold (or grab) token powers. Engine privileges are granted afterwards by
-each institution's operator (`setSettlementEngine`, `setStableCo`), and are **re-settable**
-(grant to the new engine, revoke from the previous one) so a redeployed component can be
-re-pointed without redeploying the rest.
-
-### 2.3 Role matrix
-
-| Holder | Role | On | Grants the power to |
-|---|---|---|---|
-| CentralBank (contract) | `DEFAULT_ADMIN` + `MINTER/BURNER` | wCBDC | Allowlist banks, issue/destroy M0 |
-| SettlementEngine | `SETTLER_ROLE` | wCBDC | Move reserves between banks (no allowance) |
-| SettlementEngine | `MINTER/BURNER/SETTLER_ROLE` | DEP-A, DEP-B | Execute the settlement legs |
-| Each CommercialBank (contract) | `DEFAULT_ADMIN` + `MINTER` + `PAUSER` | its DepositToken | Genesis credit, freeze/unfreeze |
-| StableCo (contract) | `DEFAULT_ADMIN` + `MINTER/BURNER` | sEUR | Endogenous issuance — **no EOA can ever mint sEUR** |
-| Operator EOAs | `OPERATOR_ROLE` | their institution | Institutional actions (register clients, freeze, thresholds, pause) |
-| Relayer EOA | `FAUCET_ROLE` | both banks | `onboard()` only: register + credit ≤ `MAX_FAUCET_CREDIT`, one-shot per address — never freeze or rewire |
-
-Note the shape: **contracts hold the token powers, EOAs hold powers over contracts.**
-"The EOA decides, the contract enforces, the token accounts."
-
-### 2.4 Transaction routing rule
-
-> **Client-initiated monetary flow → signed EIP-712 intent, relayed gasless.
-> Institutional/admin action → direct transaction from the operator's wallet.**
-
-Client payments enter the engine *exclusively* via `executeIntent` (the Phase 2 direct
-path was removed). The engine is **relay-agnostic**: anyone holding a valid signature may
-submit it, so relayer censorship is operational, never contractual — a client can always
-self-relay by paying their own gas. The single exception is sEUR P2P, which deliberately
-supports both a gasless EIP-3009 path and a plain `transfer()` (holder pays gas).
-
-### 2.5 Three nonce namespaces (never unified)
-
-| Namespace | Contract | Scheme | Protects |
-|---|---|---|---|
-| Payment intents | SettlementEngine | Sequential per payer (OZ `Nonces`) | `executeIntent` replay/ordering |
-| Mint/redeem intents | StableCo | Sequential per client (own counter) | `mintFromIntent` / `redeemFromIntent` |
-| sEUR authorizations | StableEUR | Random 32-byte + used-nonce map | EIP-3009 transfers (spec-required randomness) |
-
-Sequential nonces impose "one in-flight action per client" (the UI enforces this);
-EIP-3009 requires random nonces for standard compliance. Keeping them separate is a
-deliberate, documented decision.
-
-## 3. Key flows
-
-### 3.1 Interbank payment (the core flow)
-
-1. **Sign** — the frontend reads `engine.nonces(payer)` fresh, builds
-   `PaymentIntent{from, fromBank, toBank, to, amount, nonce, deadline = now+1h}` and has
-   MetaMask sign the EIP-712 digest (domain `SettlementEngine/1`).
-2. **Relay** — `POST /intent {type: "payment", intent, signature}`. The relayer runs its
-   pre-check pipeline (§4) and submits `executeIntent` from its own gas-paying EOA,
-   answering `{digest, txHash, status: "submitted"}`.
-3. **Execute (one transaction)** — the engine checks deadline → recovers the signer →
-   consumes the sequential nonce → `_settle`: both banks registered, both parties clients;
-   same bank ⇒ book transfer (`IntrabankTransfer`); different banks ⇒ explicit
-   `InsufficientReserves` pre-check (the ILLIQUID state), then **burn DEP(payer) → move
-   wCBDC(bank→bank) → mint DEP(payee)**, `Settled`, and the paying bank's permissionless
-   `checkReserveRatio()` (may emit `ReserveRatioBreached` — soft, never blocking).
-4. **Confirm** — the frontend awaits the receipt (checking `status`, 120 s timeout), shows
-   the hash/Etherscan link in-section, and invalidates every read. The indexer picks the
-   events up within its polling window.
-
-### 3.2 Cross-bank sEUR mint/redeem (the composed flow)
-
-A Bank B client minting sEUR cannot simply send DEP-B to StableCo (registries forbid
-cross-bank holding). Instead, one transaction composes all three monetary layers:
-
-```
-StableCo.mintFromIntent(intent, sig)          [verifies sig + own sequential nonce]
-  └─ engine.settleToStable(bob, bankB, amt)   [restricted: msg.sender == stableCo]
-       └─ _settle(bob, B → A, stableCo, amt)  [burn DEP-B → wCBDC B→A → mint DEP-A]
-  └─ seur.mint(bob, amt)                      [reserves arrived first: coverage-safe]
+```text
+          wallet: signs messages, or sends transactions
+                               │
+                     front (static, Vercel)
+            ┌──────────────────┼────────────────────┐
+     POST /intent, /faucet  GET history       balance reads
+            ▼                  ▼                     │
+     relayer (Render)    indexer (Render) ─ Postgres (Neon)
+            │                  ▲                     │
+     submits, pays gas      events                   │
+            ▼                  │                     ▼
+       CentralBank·wCBDC  BankA·DEP-A  BankB·DEP-B  SettlementEngine  StableCo·sEUR
 ```
 
-Redeem is symmetric with the opposite ordering (burn sEUR **before** reserves leave, via
-`settleFromStable`). The engine forces the StableCo side of the settlement itself
-(payee/payer = StableCo, bank = the cached `stableCoBank`) so the vault can never be
-tricked with a forged bank argument, and these entry points consume **no engine nonce** —
-replay protection lives in StableCo's own counter. When the client banks at Bank A, the
-identical call collapses to an intrabank book transfer: StableCo contains no
-same-bank/cross-bank branching at all.
+The chain is the only source of truth: the relayer keeps no state, and the indexer's
+database can be rebuilt from the chain.
 
-### 3.3 Public onboarding — Option B
+## Contracts
 
-A connected wallet unknown to the system can act, not just observe: the frontend's
-**Join** modal calls `POST /faucet {address, bank}` (no client signature — the relayer's
-`FAUCET_ROLE` is the authority). The relayer simulates then submits
-`CommercialBank.onboard(visitor, FAUCET_AMOUNT)`, which registers **and** credits in one
-call, capped on-chain (`MAX_FAUCET_CREDIT`) and one-shot per address (second attempt
-reverts `AlreadyClient` → HTTP 409). The visitor then pays, mints and redeems with their
-own signatures — entirely gasless; sETH is only needed for the *direct* sEUR transfer path.
+| Contract | Role |
+|---|---|
+| `CentralBank` | Allowlists banks, creates wCBDC, sets the 10% ratio threshold |
+| `WCBDC` | Central bank money, held by allowlisted banks only |
+| `CommercialBank` ×2 | Holds the bank's reserves and client registry; freezes; onboards visitors |
+| `DepositToken` ×2 | DEP-A and DEP-B, held by the bank's registered clients only |
+| `SettlementEngine` | Verifies payment messages; moves deposits within a bank, settles between banks |
+| `StableCo` | Verifies mint and redeem messages; settles the deposits and mints or burns sEUR |
+| `StableEUR` | sEUR, an open ERC-20 with transfers by signature (EIP-3009) |
 
-### 3.4 sEUR peer-to-peer — two paths
+Each institution deploys its own token in its constructor, so the token is born with its
+institution as sole administrator. Contracts hold the powers over tokens; operator accounts
+hold powers over their own institution only:
 
-- **Gasless**: the holder signs an EIP-3009 `TransferWithAuthorization` (random nonce,
-  `validBefore = now+1h`); the relayer checks the validity window and
-  `authorizationState`, then submits. No sETH needed.
-- **Direct**: the holder calls `transfer()` from their own wallet (pre-simulated by the
-  UI to surface any revert before the wallet popup). Requires sETH.
+| Account | Can |
+|---|---|
+| Central bank operator | Allowlist banks, create wCBDC, set the threshold, wire the engine and StableCo |
+| Bank operator | Register and remove clients, credit clients, freeze its bank |
+| StableCo operator | Pause and unpause minting and redemption |
+| Relayer | Call `onboard()` on each bank: register an address and credit it once, at most 1,000,000 |
 
-Same money, two trust models — the disintermediation contrast is the point.
+Clients sign EIP-712 messages ("intents"); the relayer submits them, but the engine and
+StableCo accept a valid intent from any sender. Each signing domain is bound to the chain and
+the contract, and each has its own nonces: sequential for payments and for mint and redeem,
+random for sEUR authorisations, as EIP-3009 requires. Intents expire after one hour. There
+are no upgrade proxies.
 
-## 4. The relayer
+## Flows
 
-Node 20 + TypeScript + Fastify + zod + viem. **Stateless by design**: no database, an
-in-memory idempotency cache that is disposable (after a restart, a replayed intent simply
-falls through to the on-chain nonce check). It holds exactly **one private key** — its own
-gas-paying EOA (plus the narrow on-chain `FAUCET_ROLE`); it cannot derive or impersonate
-any client.
+**Payment between banks.** The front builds a `PaymentIntent` with the payer's next nonce,
+the wallet signs it, and the relayer submits `executeIntent`. In one transaction the engine
+checks the deadline and the signature, uses the nonce, checks that the paying bank has the
+reserves, burns DEP-A, moves wCBDC from Bank A to Bank B and mints DEP-B. Then it runs the
+paying bank's ratio check, which can emit an alert but never blocks.
 
-**Boot sequence** (everything re-derived): load `deployments/<chain>.json` → assert the
-RPC's chainId matches → assert `RELAYER_PK` derives the deployed relayer address → resync
-the EOA nonce from the RPC's **pending** count (in-flight transactions from before a
-restart must not be double-spent) → initial fund check, then a periodic balance watcher
-(`MIN_RELAYER_BALANCE` alert, also exposed by `make fund-check`).
+**Minting sEUR from Bank B.** StableCo composes the settlement:
 
-**Endpoints**: `POST /intent` — a discriminated union (`payment` | `mint` | `redeem` |
-`transfer3009`) so one business endpoint absorbs every client-signed message; `POST
-/faucet` (Option B); `GET /health` (chain, addresses, balance, cache size, faucet amount).
+```text
+StableCo.mintFromIntent(intent, signature)    checks the signature and its own nonce
+ ├─ engine.settleToStable(client, bankB, x)   callable by StableCo only
+ │    └─ burn DEP-B · move wCBDC B→A · mint DEP-A to the vault
+ └─ sEUR.mint(client, x)                       after the reserves arrived
+```
 
-**Pre-check pipeline** (sequentially-nonced intents): idempotency cache (same digest →
-same original response, upgraded by a fire-and-forget receipt watcher; `failed` entries
-are evicted so a retry is allowed) → local EIP-712 signature verification → wall-clock
-deadline → exact on-chain nonce equality (mismatch → `409 nonce_mismatch`) →
-`simulateContract`, decoding custom errors into structured 400/409 responses → **serialized
-send queue** (one transaction in flight at a time, so intents never race for the relayer's
-own nonce). Every pre-check exists only to avoid wasting gas on doomed transactions —
-authorization is enforced on-chain, nowhere else.
+Redemption is the mirror, with sEUR burned first. The engine fixes the vault's side of the
+settlement itself, so a caller cannot redirect it. For a Bank A client the same call is a
+transfer within the bank.
 
-## 5. The indexer
+**Joining.** The **Join / get test euros** button calls `POST /faucet`. The relayer calls
+`onboard()`, which registers the address and credits 100,000 test euros in one transaction,
+and refuses an address that is already a client.
 
-Ponder + a custom REST API (Hono) on :42069. It watches the five event-emitting contracts
-(engine, both banks, StableCo, sEUR) from the deploy block (`startBlock` — never block 0)
-and projects the rich events into 8 derived tables (payments, stable flows, ratio
-breaches, freeze history, client registry/events, sEUR transfers and running holder
-balances). The REST layer returns predictable JSON with bigints as decimal strings.
+## Relayer
 
-This does **not** violate the no-database rule: the store is a read-side cache, fully
-rebuildable from logs — it is never pushed, never backed up, and deleting it loses
-nothing. On Sepolia the indexer uses its own getLogs-friendly RPC failover pool with wide
-fixed ranges and 15 s polling; history consequently lags the head by ~30 s–2 min, while
-live balances (direct RPC reads in the frontend) stay instant. Full rationale and the
-hard-won RPC lessons: [indexer.md](indexer.md).
+Fastify, zod and viem. It holds one private key, its own, used for gas and onboarding.
 
-## 6. The frontend
+- At boot it loads `deployments/<chain>.json`, checks the RPC's chain id and its own address,
+  and resumes its nonce from the pending count, so a transaction sent before a restart is
+  not sent twice.
+- `POST /intent` accepts a payment, a mint, a redemption or an EIP-3009 transfer.
+  `POST /faucet` onboards. `GET /health` reports its balance and whether it is funded.
+- Before sending, it returns the cached answer for an intent already seen, checks the
+  signature, the deadline and the on-chain nonce, and simulates the call, turning a contract
+  error into a 400 or 409. It sends one transaction at a time.
+- On Sepolia: 3 onboardings per IP per day, 200 per day in total, 30 intents per IP per
+  minute. Behind Render, the visitor's IP is three proxies back (`TRUST_PROXY=3`).
 
-Vite + React + wagmi v2/viem. The connected address is resolved to a role **on-chain**
-(`hasRole` / `isClient` — never from a local mapping) and rendered as one of five views:
-client, bank operator (A/B), StableCo, central bank, observer; a view switcher lets anyone
-open any dashboard **read-only** (data is public; actions stay gated on-chain — the UI
-gating is UX, not security). Key mechanics:
+## Indexer
 
-- **Blocking UX**: a global pending lock disables every action button while a transaction
-  is in flight (no bursts — sequential nonces make them pointless anyway); per-action
-  progress, hash and Etherscan link render in-section (`TxStatus`).
-- **Pre-simulation** of every direct write, so the exact custom error surfaces *before*
-  the wallet popup; receipts are checked for `status: reverted` (a mined revert does not
-  throw) with a 120 s timeout.
-- **Chain pinning**: `VITE_CHAIN` selects which committed deployment the app targets;
-  reads are pinned to that chain (`syncConnectedChain: false`) regardless of the wallet's
-  network, and writes assert an explicit `chainId` (loud failure + a switch-network banner
-  instead of silently targeting the wrong chain).
-- **Freshness**: event watchers on the five contracts invalidate all reads on any new
-  event; a slow 15 s poll is only the safety net; every confirmed action invalidates
-  everything.
+Ponder follows the engine, both banks, StableCo and sEUR from the deployment block, and fills
+eight tables: payments, sEUR mints and redemptions, ratio alerts, freezes, client events,
+current clients, sEUR transfers, sEUR holders. A small Hono API serves them:
+`/payments`, `/stable-flows`, `/ratio-breaches`, `/bank-status`, `/clients`,
+`/seur-transfers`, `/seur-holders`. `/ready` answers once the indexer has caught up.
 
-Details and UX decisions: [frontend.md](frontend.md).
+On Sepolia it reads logs in ranges of 10,000 blocks, polls every 15 seconds, and uses two
+RPC endpoints: a free Infura key, which keeps all logs but answers few requests per second,
+and PublicNode, which is fast but keeps about two days of logs. Its database is Neon
+Postgres. Each deployed commit uses its own schema, so a restarted instance resumes where it
+stopped.
 
-## 7. Keys and accounts — no mnemonic, by design
+## Front
 
-There is deliberately **no HD mnemonic** anywhere: a single seed would be the maximal
-root secret *and* would let the backend derive the clients' keys — i.e. impersonate them,
-breaking "the EOA decides" at its root. Instead:
+React with wagmi and viem. The connected address is matched to a role by reading the chain,
+and one of five dashboards is shown: observer, client, bank operator, StableCo or central
+bank. **Explore as** opens the others read-only. Balances and ratios come from the chain,
+history from the indexer. At load the front calls the relayer and the indexer, which wakes
+them on free hosting, and shows a banner until both answer.
 
-| Account | Custody | In `.env` |
+## Hosting
+
+| Part | Where | Notes |
 |---|---|---|
-| Central bank operator (deployer), Bank A/B operators, StableCo operator | Sign deploys/institutional txs | Individual `*_PK` (server-signing roles) |
-| Relayer | Long-running service; gas + `FAUCET_ROLE` only | `RELAYER_PK` (its single key) |
-| Clients (alice1/2, bob1/2, visitors) | MetaMask only — never the backend | `*_ADDRESS` only |
+| Front | Vercel, free plan | Static build of `frontend/` |
+| Relayer | Render, free plan | Sleeps after 15 minutes without requests; holds the relayer key and an Alchemy URL |
+| Indexer | Render, free plan | Same sleep rule; holds the indexer's RPC URLs and database URL |
+| Database | Neon, free plan | Suspends when idle |
 
-The boundary is cryptographic, not conventional: the relayer *cannot* forge a client
-signature. Locally, `make anvil` uses Anvil's default accounts, whose well-known public
-keys are exactly what `.env.example` ships. On Sepolia the operator keys are throwaway
-testnet keys in the gitignored `.env` (an encrypted Foundry keystore was considered and
-documented as the production posture; the deploy broadcasts as four distinct operators,
-which a single `--account` keystore does not cover). The only client key that ever
-appears is `ALICE1_PK`, used by the local smoke script alone.
+A sleeping service takes up to a minute to wake. A daily GitHub Actions workflow
+([`wake-demo.yml`](../.github/workflows/wake-demo.yml)) wakes the indexer, so its catch-up
+stays within PublicNode's window, and fails if the relayer runs low on gas.
 
-## 8. Deployment and environments
+## Deployment on Sepolia
 
-**Anvil for daily dev, Sepolia for the live demo.** One `make deploy-sepolia` performs the
-full genesis — deploy, wire, allowlist, mint M0, register/credit clients, grant
-`FAUCET_ROLE`, fund actors with sETH (top-up semantics, idempotent) — and verifies all 9
-instances on Etherscan inline (`--verify`, constructor args resolved from the broadcast,
-nested deployments included). It writes `deployments/<chain>.json` — addresses of the 9
-contracts, the 8 actors and the relayer, `chainId`, `startBlock` — which is **committed**
-and becomes the single wiring source for relayer, indexer and frontend. `make seed`
-replays the genesis idempotently (useful to top up drained gas balances without
-redeploying). The live deployment: chainId 11155111, startBlock 11180344, deployed and
-verified 2026-07-01.
+Deployed on 1 December 2026 (chain id 11155111, block 12251668) with `make deploy-sepolia`,
+which deploys, wires and seeds the starting state, then verifies every contract on Etherscan.
+The addresses are committed in [`deployments/sepolia.json`](../deployments/sepolia.json).
 
-**RPC allocation on Sepolia** (one endpoint per workload — the lesson of trap #9):
+| Contract | Address |
+|---|---|
+| CentralBank | [`0x9E2255664Ce3370dE34dbB422706753793c4D612`](https://sepolia.etherscan.io/address/0x9E2255664Ce3370dE34dbB422706753793c4D612#code) |
+| wCBDC | [`0xc9f2585bCB5421201b5fD1dAa919ed6d75107afC`](https://sepolia.etherscan.io/address/0xc9f2585bCB5421201b5fD1dAa919ed6d75107afC#code) |
+| Bank A | [`0x5EDEd1A3B06714739a5a65EE01A4E3d63Fc81069`](https://sepolia.etherscan.io/address/0x5EDEd1A3B06714739a5a65EE01A4E3d63Fc81069#code) |
+| DEP-A | [`0xDa8E8365e84aEca478EbD62f6C4Ab0eE0DE1BDBc`](https://sepolia.etherscan.io/address/0xDa8E8365e84aEca478EbD62f6C4Ab0eE0DE1BDBc#code) |
+| Bank B | [`0xA4acc937C56cDCe0f8efF6DBd3eAb7Ea9fe9163e`](https://sepolia.etherscan.io/address/0xA4acc937C56cDCe0f8efF6DBd3eAb7Ea9fe9163e#code) |
+| DEP-B | [`0x10A9082300Ab0CFc893fE636468F3A90bcDF8149`](https://sepolia.etherscan.io/address/0x10A9082300Ab0CFc893fE636468F3A90bcDF8149#code) |
+| SettlementEngine | [`0x7775539Ed3c03C8E54B6Fb0C2f39E051e8b8dACE`](https://sepolia.etherscan.io/address/0x7775539Ed3c03C8E54B6Fb0C2f39E051e8b8dACE#code) |
+| StableCo | [`0xec55f2De8f17888c317DCDDd23C26414026B7602`](https://sepolia.etherscan.io/address/0xec55f2De8f17888c317DCDDd23C26414026B7602#code) |
+| sEUR | [`0xFA1a865f1083C218Cf7C1ca2F11f5dCc10d500d0`](https://sepolia.etherscan.io/address/0xFA1a865f1083C218Cf7C1ca2F11f5dCc10d500d0#code) |
 
-| Consumer | Endpoint | Why |
-|---|---|---|
-| Relayer + deploys | `SEPOLIA_RPC_URL` (e.g. Alchemy) | Low volume, no `eth_getLogs` |
-| Indexer | `PONDER_RPC_URL` failover pool (drpc, tenderly) | Backfill needs wide `eth_getLogs` ranges — Alchemy Free hard-caps them at 10 blocks |
-| Frontend | viem's default public RPC (batched), optional `VITE_SEPOLIA_RPC_URL` | Browser-side; a key here would ship in the JS bundle |
+| Account | Address |
+|---|---|
+| Central bank operator (deployer) | [`0xDb4d72A11A9b981Aa7993571B138C7370f0882F7`](https://sepolia.etherscan.io/address/0xDb4d72A11A9b981Aa7993571B138C7370f0882F7) |
+| Relayer | [`0x64ee32056602E60B1734505b6728328F736061F8`](https://sepolia.etherscan.io/address/0x64ee32056602E60B1734505b6728328F736061F8) |
 
-## 9. Build history (condensed)
+Transactions on this deployment, sent from new wallets that held no Sepolia ETH; the relayer
+submitted every one and paid the gas:
 
-The project was built in strict phases, each gated on green tests (unit + integration +
-invariants), `forge fmt`, and a written phase note. Condensed record — the full
-incremental notes live in this file's git history.
+| Flow | Transaction |
+|---|---|
+| Payment from Bank A to Bank B: DEP-A burned, wCBDC moved, DEP-B minted | [`0xe53a…6ed7`](https://sepolia.etherscan.io/tx/0xe53a655a9e7ebe8ae692291e4dd3b95d98a9671294fe8b9f65f366f22ad16ed7) |
+| Payment within Bank A | [`0x7b79…c7ad`](https://sepolia.etherscan.io/tx/0x7b79b97547a2e9c2d5edf30639564d1d3f6303aa769e6e6764413fe385e4c7ad) |
+| sEUR minted by a Bank A client | [`0x5f5f…3b41`](https://sepolia.etherscan.io/tx/0x5f5fd8b791a2ff1ddd297d2c558f0cf00ccbf0eb858153cf128b469795803b41) |
+| sEUR minted by a Bank B client: DEP-B burned, wCBDC moved B→A, DEP-A to the vault, sEUR minted | [`0xbf7b…de91`](https://sepolia.etherscan.io/tx/0xbf7b1241b86c9cd5e889629f0651c0b9b7459555677d39ba4ee3bc80ae1ade91) |
+| sEUR redeemed by a Bank B client: the mirror, sEUR burned first | [`0x5857…5336`](https://sepolia.etherscan.io/tx/0x5857d6efe1a0802a309672f60eee436c192cd3911fad461947c00b072cc45336) |
+| sEUR sent by signature (EIP-3009) | [`0x24a1…1c0c`](https://sepolia.etherscan.io/tx/0x24a197a54e2367e99fc95d49c084844fa285e60151ea85d969f8981aa4301c0c) |
 
-| Phase | Date (2026) | Delivered |
-|---|---|---|
-| 1 — M0 | 06-10 | `WCBDC` + `CentralBank`, allowlist-in-token, atomic wiring pattern; genesis recalibrated (1M wCBDC, 12.5% vs 10%). 33 tests. |
-| 2 — M1 + settlement | 06-12 | Banks, deposit tokens, engine with a temporary direct path; intrabank = true book transfer (`SETTLER_ROLE`, not burn+mint); permissionless `checkReserveRatio`; invariant suite bootstrapped, `fail_on_revert`. 100 tests. |
-| 3 — Intents + relayer | 06-13 | EIP-712 `PaymentIntent` + sequential nonces; direct path **removed** (engine relay-agnostic); stateless relayer (pre-checks, idempotency, boot nonce resync); **no-mnemonic key model**; full genesis scripts + `deployments/<chain>.json`. 112 tests. |
-| 4 — Stablecoin | 06-26 | `StableCo` + `StableEUR` (full EIP-3009); cross-bank mint/redeem composed via restricted `settleTo/FromStable`; coverage-safe ordering; coverage invariant. 151 tests. |
-| 4.5 — Option B | 06-26 | `onboard()` behind a narrow `FAUCET_ROLE` granted to the relayer's own EOA; on-chain cap + one-shot per address; `POST /faucet`. 155 tests. |
-| 5 — Frontend + indexer | 06-27/28 | Five role views + read-only explorer; blocking UX with in-section `TxStatus`; pre-simulated writes; event-driven refresh; Ponder indexer + custom REST API. 25+25 vitest. |
-| 6a — Sepolia live | 07-01/02 | Docker dropped (Makefile host targets only); one-shot deploy + inline Etherscan verify of all 9 instances; front chain-select (`VITE_CHAIN`) + chain-pinned reads; indexer RPC failover pool. **Full E2E user simulation green on live Sepolia**: onboarding, intrabank/interbank payments, same- and cross-bank mint/redeem, gasless 3009 transfer, replay idempotence, stale-nonce 409 — all seven invariants re-verified on-chain to the cent. |
-| 6b — Docs & release | 07 | English documentation set, README + screenshots, MIT license; Makefile service targets renamed (`-dev` dropped) and stale comments scrubbed — no functional changes; `v1.0.0` tag. |
+## Keys and local runs
 
-Final test surface: **155 Foundry tests** (132 unit, 17 integration, 6 invariant properties
-at 128 runs × depth 64 with zero tolerated reverts) + **25 relayer** and **25 frontend**
-vitest suites, `tsc --noEmit` clean across all three TypeScript projects.
+Each server role has its own key and there is no mnemonic. Clients appear in the
+configuration as addresses only; their keys stay in their wallets. Only the relayer's key is
+on a server. The Sepolia configuration lives in a gitignored `.env.sepolia`, checked by
+`make check-sepolia-env` before any broadcast.
+
+The whole stack also runs on a local Anvil chain, whose public test accounts are already in
+`.env.example`. With Foundry, Node.js 20 or newer and GNU Make (Git Bash on Windows):
+
+```sh
+cp .env.example .env
+(cd relayer && npm ci) && (cd indexer && npm ci) && (cd frontend && npm ci)
+make anvil          # terminal 1
+make deploy-local   # terminal 2, then: make relayer
+make indexer        # terminal 3
+make front          # terminal 4: http://localhost:5173
+```

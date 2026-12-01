@@ -173,7 +173,7 @@ contract CommercialBankTest is Test {
     function test_CreditClient_EmitsBreachBelowThreshold() public {
         // Reserves 100, deposits 900 -> 11.11% (fine); +200 -> 1_100 -> 9.09% < 10%.
         // Credit creation degrades the ratio, so it must alert — but stays soft: the
-        // mint goes through regardless (same rule as settlements, trap #4).
+        // mint goes through regardless (same rule as settlements).
         _fundReserves(100e6);
         vm.startPrank(operator);
         bank.registerClient(alice1);

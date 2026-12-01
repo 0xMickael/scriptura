@@ -71,7 +71,7 @@ contract CommercialBank is AccessControl {
     //////////////////////////////////////////////////////////////*/
 
     /// @notice Registers an account as a client of this bank (EOA or contract — StableCo
-    ///         becomes a client of Bank A in Phase 4).
+    ///         is a client of Bank A, where its reserves live).
     /// @param client The account to register.
     function registerClient(address client) external onlyRole(OPERATOR_ROLE) {
         if (isClient[client]) revert AlreadyClient(client);
@@ -96,7 +96,7 @@ contract CommercialBank is AccessControl {
     ///         the future "loans make deposits" credit-creation hook (V3).
     /// @dev Deliberately unlimited operator minting power — realistic, and the reason why
     ///      aggregate M1 is NOT a system invariant. Degrades the reserve ratio, so the
-    ///      soft regulatory check runs afterwards (same rule as settlements, trap #4).
+    ///      soft regulatory check runs afterwards (same rule as settlements).
     /// @param client The receiving client (must be registered; enforced by the token hook).
     /// @param amount Amount in 6-decimals units.
     function creditClient(address client, uint256 amount) external onlyRole(OPERATOR_ROLE) {
@@ -184,7 +184,7 @@ contract CommercialBank is AccessControl {
     ///         Called after every ratio-degrading operation (outgoing settlement via the
     ///         engine, creditClient) — and by anyone: the data is public, flagging a breach
     ///         is permissionless (transparency paradox).
-    /// @dev Soft constraint only (trap #4): never blocks anything, writes nothing.
+    /// @dev Soft constraint only: never blocks anything, writes nothing.
     function checkReserveRatio() public {
         uint256 ratioBps = reserveRatioBps();
         uint256 thresholdBps = centralBank.reserveRatioThresholdBps();

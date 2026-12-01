@@ -16,14 +16,14 @@ import {StableEUR} from "./StableEUR.sol";
 ///         MintIntent / RedeemIntent (EIP-712), this vault verifies it and composes — in
 ///         ONE transaction — the settlement leg (through the engine) with the sEUR
 ///         mint/burn. Registered as a client of Bank A, where its reserves live.
-/// @dev Cross-bank is the richest path (trap #1): a Bank B client minting/redeeming triggers
+/// @dev Cross-bank is the richest path: a Bank B client minting/redeeming triggers
 ///      an interbank settlement (wCBDC B<->A) inside the same tx, with no branching here —
 ///      the engine routes same-bank vs interbank from the client's bank. Operation ordering
 ///      keeps the 100% coverage invariant (INVARIANT 3) holding at every step: on mint
 ///      reserves arrive before sEUR is minted; on redeem sEUR is burned before reserves
-///      leave. The operator's ONLY power is pause()/unpause() — there is NO admin mint
-///      (trap #2). Mint/redeem nonces are sequential per user (OZ Nonces), a namespace
-///      distinct from both the engine's nonces and sEUR's random EIP-3009 nonces (trap #3).
+///      leave. The operator's ONLY power is pause()/unpause() — there is NO admin mint.
+///      Mint/redeem nonces are sequential per user (OZ Nonces), a namespace distinct from
+///      both the engine's nonces and sEUR's random EIP-3009 nonces.
 contract StableCo is EIP712, Nonces, AccessControl, Pausable {
     bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
 
@@ -81,7 +81,7 @@ contract StableCo is EIP712, Nonces, AccessControl, Pausable {
         bankA = bankA_;
         depA = bankA_.depositToken();
         // Atomic wiring (CentralBank->WCBDC, CommercialBank->DepositToken pattern): sEUR is
-        // born with this vault as its sole admin/minter/burner. No EOA can mint (trap #2).
+        // born with this vault as its sole admin/minter/burner. No EOA can mint.
         seur = new StableEUR(address(this));
         _grantRole(DEFAULT_ADMIN_ROLE, operator);
         _grantRole(OPERATOR_ROLE, operator);

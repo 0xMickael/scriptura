@@ -23,8 +23,8 @@ export interface ChainContext {
  * Builds the viem clients around the relayer account, derived from its own private key
  * alone (no mnemonic — it must not be able to impersonate clients). The account carries
  * viem's nonceManager: it initializes from the RPC's PENDING transaction count and then
- * increments locally — trap #5 (in-flight transactions surviving a relayer restart are
- * accounted for at boot).
+ * increments locally, so in-flight transactions surviving a relayer restart are
+ * accounted for at boot.
  */
 export function createChainContext(cfg: Config): ChainContext {
   const chain = cfg.chain === "sepolia" ? sepolia : anvil;

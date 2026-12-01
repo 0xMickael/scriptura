@@ -12,7 +12,7 @@ const address = z
   .transform((s) => getAddress(s.toLowerCase()) as Address);
 
 /// Subset of deployments/<chain>.json the relayer consumes. Written by Deploy.s.sol;
-/// extra keys (actor directory for the Phase 5 frontend) pass through untouched.
+/// extra keys (actor directory for the frontend) pass through untouched.
 const deploymentsSchema = z.looseObject({
   chainId: z.number().int().positive(),
   startBlock: z.number().int().nonnegative(),
@@ -39,14 +39,54 @@ export interface Config {
   fundCheckIntervalMs: number;
   /** Test deposits credited per Option B faucet onboarding, in 6-decimals units. */
   faucetAmount: bigint;
+  /** Abuse limits on the public endpoints, or null when disabled. */
+  rateLimits: RateLimits | null;
+  /**
+   * Fastify `trustProxy`: false when clients connect directly; the proxy hop count behind a
+   * hosting proxy (3 on Render), so the client IP — the rate-limit key — is read from
+   * X-Forwarded-For instead of being the proxy's own address for everyone. `true` trusts the
+   * leftmost entry, which a client can forge to dodge the per-IP limits.
+   */
+  trustProxy: boolean | number;
   deployments: Deployments;
+}
+
+/**
+ * Limits that bound how fast a public visitor can make the relayer spend its gas. The
+ * contracts already cap each address to one onboarding; these cap the rate of new
+ * addresses (and of intents) per client IP, plus a global daily onboarding budget.
+ */
+export interface RateLimits {
+  /** POST /faucet requests per client IP per 24 h. */
+  faucetPerIpPerDay: number;
+  /** Successful onboardings per UTC day, all clients together. */
+  faucetPerDay: number;
+  /** POST /intent requests per client IP per minute. */
+  intentPerIpPerMinute: number;
+}
+
+function positiveInt(name: string, raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer, got "${raw}"`);
+  }
+  return value;
+}
+
+function parseTrustProxy(raw: string | undefined): boolean | number {
+  if (raw === undefined || raw === "" || raw === "false") return false;
+  if (raw === "true") return true;
+  const hops = Number(raw);
+  if (Number.isInteger(hops) && hops > 0) return hops;
+  throw new Error(`TRUST_PROXY must be "true", "false" or a hop count, got "${raw}"`);
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 /**
  * Builds the runtime configuration from the environment and the committed
- * deployments file. No database, no state: everything is env + chain (CLAUDE.md).
+ * deployments file. No database, no state: everything is env + chain.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // CHAIN_NAME, not CHAIN: foundry binaries auto-load .env and bind CHAIN to their
@@ -80,6 +120,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Cannot load deployments file ${deploymentsFile} — run the deploy script first`, { cause });
   }
 
+  // On by default for the public Sepolia demo, off for local dev (testing Join with several
+  // wallets from one machine must not hit the per-IP cap). RATE_LIMITS=on|off overrides.
+  const rateLimitsMode = env.RATE_LIMITS ?? (chain === "sepolia" ? "on" : "off");
+  if (rateLimitsMode !== "on" && rateLimitsMode !== "off") {
+    throw new Error(`RATE_LIMITS must be "on" or "off", got "${rateLimitsMode}"`);
+  }
+  const rateLimits: RateLimits | null =
+    rateLimitsMode === "on"
+      ? {
+          faucetPerIpPerDay: positiveInt("FAUCET_RATE_LIMIT_PER_IP", env.FAUCET_RATE_LIMIT_PER_IP, 3),
+          faucetPerDay: positiveInt("FAUCET_DAILY_CAP", env.FAUCET_DAILY_CAP, 200),
+          intentPerIpPerMinute: positiveInt("INTENT_RATE_LIMIT_PER_MIN", env.INTENT_RATE_LIMIT_PER_MIN, 30),
+        }
+      : null;
+
   return {
     chain,
     rpcUrl,
@@ -89,6 +144,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     fundCheckIntervalMs: Number(env.FUND_CHECK_INTERVAL_MS ?? 60_000),
     // Whole test euros per onboard (default 100k), capped on-chain by MAX_FAUCET_CREDIT.
     faucetAmount: parseUnits(env.FAUCET_AMOUNT ?? "100000", 6),
+    rateLimits,
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
     deployments,
   };
 }

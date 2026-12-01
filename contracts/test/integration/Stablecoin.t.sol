@@ -12,8 +12,8 @@ import {StableEUR} from "../../src/StableEUR.sol";
 import {WCBDC} from "../../src/WCBDC.sol";
 
 /// @notice End-to-end stablecoin flows on the full genesis state: same-bank and cross-bank
-///         mint/redeem (trap #1 — the cross-bank case composes an interbank settlement in
-///         the same transaction), the 100% coverage invariant holding throughout, the
+///         mint/redeem (the cross-bank case composes an interbank settlement in the same
+///         transaction), the 100% coverage invariant holding throughout, the
 ///         hard reserve constraint surfacing on redeem, the freeze interaction (sEUR keeps
 ///         circulating while issuance halts), and both sEUR P2P paths.
 contract StablecoinIntegrationTest is Test {
@@ -192,12 +192,12 @@ contract StablecoinIntegrationTest is Test {
     }
 
     /*//////////////////////////////////////////////////////////////
-                    MINT — CROSS BANK (trap #1)
+                    MINT — CROSS BANK
     //////////////////////////////////////////////////////////////*/
 
     function test_MintCrossBank_ComposesInterbankSettlement() public {
         // A Bank B client minting sEUR: burn DEP-B, settle wCBDC B->A, mint DEP-A to the
-        // vault, mint sEUR to bob1 — five accounting moves, one transaction (trap #1).
+        // vault, mint sEUR to bob1 — five accounting moves, one transaction.
         vm.expectEmit(true, true, false, true, address(stableCo));
         emit StableCo.StableMinted(bob1, address(bankB), 100_000e6);
         _mint(bob1Key, bob1, bankB, 100_000e6);

@@ -11,8 +11,8 @@ async function main(): Promise<void> {
   const chain = createChainContext(cfg);
   const cache = new IdempotencyCache();
 
-  const app = Fastify({ logger: true });
-  await app.register(cors, { origin: true }); // Phase 5 frontend talks to us from the browser
+  const app = Fastify({ logger: true, trustProxy: cfg.trustProxy });
+  await app.register(cors, { origin: true }); // the frontend calls us from the browser
 
   // ---- Boot sanity checks: stateless means everything is re-derived right here ----
 
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     );
   }
 
-  // Trap #5: resync our own EOA nonce from the RPC's PENDING count — transactions
+  // Resync our own EOA nonce from the RPC's PENDING count — transactions
   // in flight from before a shutdown must not be double-spent. viem's nonceManager
   // (attached to the account) sources the same pending count before the first send;
   // this explicit read makes the resync observable in the logs.
@@ -54,7 +54,13 @@ async function main(): Promise<void> {
     app.log,
   );
 
-  registerRoutes(app, { cfg, chain, cache });
+  await registerRoutes(app, { cfg, chain, cache });
+  const limits = cfg.rateLimits;
+  app.log.info(
+    limits
+      ? `rate limits on: /faucet ${limits.faucetPerIpPerDay}/IP/day and ${limits.faucetPerDay}/day total, /intent ${limits.intentPerIpPerMinute}/IP/min (trustProxy: ${String(cfg.trustProxy)})`
+      : "rate limits off (local default; RATE_LIMITS=on to enable)",
+  );
 
   const shutdown = async (signal: string) => {
     app.log.info(`${signal} received, shutting down`);

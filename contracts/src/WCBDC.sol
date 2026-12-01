@@ -59,7 +59,7 @@ contract WCBDC is ERC20, AccessControl {
     }
 
     /// @notice Moves reserves between two allowlisted banks without allowance.
-    ///         Settlement path used by the SettlementEngine (role granted in Phase 2).
+    ///         Settlement path used by the SettlementEngine (SETTLER_ROLE).
     /// @param from The paying bank.
     /// @param to The receiving bank.
     /// @param amount Amount in 6-decimals units.

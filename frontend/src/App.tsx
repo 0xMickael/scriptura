@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { Header } from "./components/Header";
+import { WakeBanner } from "./components/WakeBanner";
 import { Card } from "./components/ui";
 import { JoinCard } from "./components/Join";
 import { ViewSwitcher, isPreview, type ViewKey } from "./components/Explore";
@@ -78,6 +79,7 @@ export function App() {
   return (
     <div className="app">
       <Header resolution={resolution} />
+      <WakeBanner />
       {ready && <ViewSwitcher value={view} onChange={setView} resolution={resolution} isConnected={isConnected} />}
       <main className="container">
         {!deploymentComplete ? (

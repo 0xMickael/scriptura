@@ -16,21 +16,23 @@ const deployment = JSON.parse(
   readFileSync(resolve(deploymentsDir, `${chainName}.json`), "utf8"),
 ) as Deployments;
 
-// PONDER_RPC_URL wins (comma-separated list = failover pool, rotated by Ponder when one
-// endpoint throttles); otherwise RPC_URL; local falls back to the Anvil default. NOTE: never
-// point the indexer at an Alchemy Free endpoint — that plan caps eth_getLogs at a 10-block
-// range, which structurally floods the backfill (see .env.example for validated endpoints).
+// Sepolia: PONDER_RPC_URL wins (comma-separated list = pool: Ponder spreads requests over the
+// endpoints and backs off any that answers 429), then RPC_URL, then SEPOLIA_RPC_URL. Local:
+// RPC_URL, else the Anvil default — PONDER_RPC_URL is ignored so a Sepolia pool never hijacks a
+// local run. Measured 2026-12-01: a free Infura key alone stalls the backfill (its per-second
+// cap sits below Ponder's 3 req/s floor → endless 429s), while Infura + PublicNode (keyless, but
+// only ~2 days of logs) is ready in seconds. Avoid Alchemy Free here: eth_getLogs capped at 10 blocks.
 const rpcEnv =
-  process.env.PONDER_RPC_URL ??
-  process.env.RPC_URL ??
-  (chainName === "sepolia" ? process.env.SEPOLIA_RPC_URL : "http://127.0.0.1:8545");
+  chainName === "sepolia"
+    ? (process.env.PONDER_RPC_URL ?? process.env.RPC_URL ?? process.env.SEPOLIA_RPC_URL)
+    : (process.env.RPC_URL ?? "http://127.0.0.1:8545");
 
 if (!rpcEnv) {
   throw new Error("PONDER_RPC_URL (or RPC_URL / SEPOLIA_RPC_URL) is required when CHAIN_NAME=sepolia");
 }
 const rpc = rpcEnv.split(",").map((url) => url.trim()).filter(Boolean);
 
-// Every source shares the same deploy block — no event predates the genesis deploy (trap #6).
+// Every source shares the same deploy block — no event predates the genesis deploy.
 const startBlock = deployment.startBlock;
 
 export default createConfig({
@@ -38,11 +40,10 @@ export default createConfig({
     [chainName]: {
       id: deployment.chainId,
       rpc,
-      // Sparse-event contracts: fetch logs in a wide fixed range so a backfill costs a handful
-      // of eth_getLogs (≈ one per filter per 1000 blocks) instead of thousands. Requires a
-      // provider accepting wide ranges (drpc / tenderly public gateways, validated 2026-07-01;
-      // Alchemy Free hard-caps at 10 blocks → 400s, then Ponder shrinks the range and floods).
-      ethGetLogsBlockRange: 1000,
+      // Sparse-event contracts: fetch logs in wide fixed ranges so a catch-up costs about one
+      // eth_getLogs per event filter per 10,000 blocks (~1.4 days of Sepolia) instead of
+      // thousands. 10,000 is the free Infura cap (measured 2026-12-01; PublicNode accepts it too).
+      ethGetLogsBlockRange: 10_000,
       // Realtime head-polling: Ponder's 1s default is sized for a local Anvil. Sepolia mines a
       // block every ~12s, so 1s polling burns ~86k requests/day on a rate-limited endpoint for
       // nothing; 15s trades ~one block of indexing latency for a ~15x cut in steady RPC load.

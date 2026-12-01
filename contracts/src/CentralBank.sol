@@ -18,7 +18,7 @@ contract CentralBank is AccessControl {
 
     /// @notice Regulatory reserve ratio threshold in basis points (1_000 = 10%).
     /// @dev Soft constraint only: read by CommercialBank.checkReserveRatio to emit
-    ///      ReserveRatioBreached. It never blocks settlement (trap #4) — only
+    ///      ReserveRatioBreached. It never blocks settlement — only
     ///      insufficient wCBDC does.
     uint256 public reserveRatioThresholdBps;
 
@@ -34,7 +34,7 @@ contract CentralBank is AccessControl {
 
     error ThresholdAboveMax(uint256 bps);
 
-    /// @param operator The central bank operator EOA (deployer, HD index 0).
+    /// @param operator The central bank operator EOA (also the deployer).
     constructor(address operator) {
         _grantRole(DEFAULT_ADMIN_ROLE, operator);
         _grantRole(OPERATOR_ROLE, operator);

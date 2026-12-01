@@ -3,7 +3,7 @@ import type { BankKey } from "./directory";
 /**
  * Role resolution from on-chain reads. Pure and testable: a hook fetches `hasRole`/`isClient`
  * for the connected address and feeds the booleans here. Gating is UX only — every privileged
- * call is enforced by `onlyRole` on-chain (trap #7). A connected-but-unknown wallet is an
+ * call is enforced by `onlyRole` on-chain. A connected-but-unknown wallet is an
  * observer that can self-onboard (Option B).
  */
 

@@ -13,7 +13,7 @@ export interface IntentRecord {
  * receipt watcher upgrades records from "submitted" to "confirmed"/"failed", so
  * late replays see the final state.
  *
- * Deliberately volatile (CLAUDE.md: no database, chain is the source of truth):
+ * Deliberately volatile (no database — the chain is the source of truth):
  * after a restart a replay simply falls through to the on-chain nonce check, which
  * rejects consumed intents anyway — the cache only saves gas and round-trips.
  */

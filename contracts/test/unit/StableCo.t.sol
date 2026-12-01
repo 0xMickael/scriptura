@@ -13,7 +13,7 @@ import {StableCo} from "../../src/StableCo.sol";
 import {StableEUR} from "../../src/StableEUR.sol";
 
 /// @notice Unit tests for the StableCo vault's own surface: constructor wiring, the
-///         operator's pause-only power, the absence of any EOA mint path (trap #2),
+///         operator's pause-only power, the absence of any EOA mint path,
 ///         intent verification (deadline, signer, sequential nonce), pause gating, and the
 ///         reserve/coverage views. The deep same/cross-bank mint-redeem matrix lives in
 ///         the integration suite.
@@ -144,7 +144,7 @@ contract StableCoTest is Test {
     }
 
     function test_NoEOAMintsSEUR() public view {
-        // Trap #2: supply is endogenous. The operator (and any EOA) is powerless to mint.
+        // Supply is endogenous. The operator (and any EOA) is powerless to mint.
         assertFalse(seur.hasRole(seur.MINTER_ROLE(), scOperator));
         assertFalse(seur.hasRole(seur.MINTER_ROLE(), cbOperator));
         assertFalse(seur.hasRole(seur.BURNER_ROLE(), scOperator));
