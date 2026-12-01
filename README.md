@@ -107,7 +107,7 @@ Reference transactions from the end-to-end run on the live deployment:
 Prerequisites: [Foundry](https://getfoundry.sh), Node.js ≥ 20, GNU Make, MetaMask.
 
 ```bash
-git clone --recurse-submodules https://github.com/TheBossMickael/scriptura
+git clone --recurse-submodules https://github.com/0xMickael/scriptura
 cd scriptura
 cp .env.example .env
 (cd relayer  && npm install)
