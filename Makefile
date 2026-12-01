@@ -52,12 +52,19 @@ anvil:
 deploy-local:
 	@$(ENV); cd contracts && forge script script/Deploy.s.sol:Deploy --rpc-url $(LOCAL_RPC) --broadcast
 
-# Guard before any Sepolia broadcast: every required value set in .env.sepolia, and none of
+# Guard before any Sepolia broadcast: every required value set in .env.sepolia, keys and
+# addresses well-formed (catches a key pasted on an address line and vice versa), and none of
 # the public Anvil keys/addresses from .env.example reused (bots sweep anything sent there).
 check-sepolia-env:
 	@[ -f .env.sepolia ] || { echo "Missing .env.sepolia: copy .env.sepolia.example and fill it in."; exit 1; }
 	@for v in $(SEPOLIA_REQUIRED); do \
 		grep -Eq "^$$v=[\"']?[^\"' ]" .env.sepolia || { echo ".env.sepolia: $$v is missing or empty."; exit 1; }; \
+		case $$v in \
+			*_PK) re='0x[0-9a-fA-F]{64}'; what='a private key (0x + 64 hex chars)';; \
+			*_ADDRESS) re='0x[0-9a-fA-F]{40}'; what='an address (0x + 40 hex chars)';; \
+			*) continue;; \
+		esac; \
+		grep -Eq "^$$v=[\"']?$$re[\"']?[[:space:]]*$$" .env.sepolia || { echo ".env.sepolia: $$v is not $$what."; exit 1; }; \
 	done
 	@for k in $$(grep -E '^[A-Z0-9_]+_(PK|ADDRESS)=' .env.example | cut -d= -f2 | tr -d '"'); do \
 		if grep -qi "$$k" .env.sepolia; then echo ".env.sepolia reuses a public Anvil test value ($$k): generate fresh keys."; exit 1; fi; \
