@@ -9,14 +9,14 @@ import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 /// @title StableEUR — fiat-backed stablecoin (sEUR), permissionless ERC-20 + EIP-3009
 /// @notice Unlike the restricted M0/M1 tokens, sEUR has no holder allowlist: anyone may
 ///         hold and transfer it, and it keeps circulating even when StableCo is paused or
-///         the relayer is down — the desintermediation demo. Two P2P paths coexist:
+///         the relayer is down — the disintermediation demo. Two P2P paths coexist:
 ///         a plain `transfer()` (the holder pays gas) and gasless EIP-3009
 ///         `transferWithAuthorization` (a relayer pays gas against the holder's signature).
-/// @dev Supply is ENDOGENOUS (trap #2): no EOA ever holds a minter role. Only StableCo —
+/// @dev Supply is ENDOGENOUS: no EOA ever holds a minter role. Only StableCo —
 ///      the sole admin/minter/burner, wired atomically in its constructor — creates sEUR
 ///      against received reserves and destroys it on redeem. EIP-3009 uses RANDOM 32-byte
 ///      nonces with a used-nonce map (deliberately different from the engine's sequential
-///      nonces, trap #3 — the two systems are never unified).
+///      nonces — the two systems are never unified).
 contract StableEUR is ERC20, EIP712, AccessControl {
     bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
     bytes32 public constant BURNER_ROLE = keccak256("BURNER_ROLE");
@@ -45,7 +45,7 @@ contract StableEUR is ERC20, EIP712, AccessControl {
 
     /// @param issuer The StableCo vault: sole admin, minter and burner. Deploys this token
     ///               in its constructor, so no configuration window exists where an EOA
-    ///               could grab issuance rights (trap #2).
+    ///               could grab issuance rights.
     constructor(address issuer) ERC20("Stable EUR", "sEUR") EIP712("Stable EUR", "1") {
         _grantRole(DEFAULT_ADMIN_ROLE, issuer);
         _grantRole(MINTER_ROLE, issuer);
@@ -58,7 +58,7 @@ contract StableEUR is ERC20, EIP712, AccessControl {
     }
 
     /// @notice Mints sEUR to a buyer. Reachable only through StableCo, atomically with a
-    ///         reserve inflow — never as a standalone admin action (trap #2).
+    ///         reserve inflow — never as a standalone admin action.
     /// @param to The buyer receiving freshly issued sEUR.
     /// @param amount Amount in 6-decimals units.
     function mint(address to, uint256 amount) external onlyRole(MINTER_ROLE) {

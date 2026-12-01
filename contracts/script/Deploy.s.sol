@@ -10,12 +10,13 @@ import {StableEUR} from "../src/StableEUR.sol";
 import {WCBDC} from "../src/WCBDC.sol";
 import {GenesisSeed} from "./GenesisSeed.s.sol";
 
-/// @title Deploy — full genesis deployment (Phase 3: complete seed)
+/// @title Deploy — full genesis deployment and seed
 /// @notice Deploys CentralBank (which deploys the wCBDC), both CommercialBanks (which
-///         deploy their DepositTokens), the SettlementEngine; wires the settlement roles;
-///         issues genesis M0; funds the actor EOAs and the relayer; registers and credits
-///         the four genesis clients; records contract + actor addresses, chainId and
-///         START_BLOCK into deployments/<chain>.json.
+///         deploy their DepositTokens), the SettlementEngine and StableCo (which deploys
+///         sEUR); wires the settlement roles; issues genesis M0; funds the actor EOAs and
+///         the relayer; registers and credits the four genesis clients; grants the relayer
+///         FAUCET_ROLE; records contract + actor addresses, chainId and START_BLOCK into
+///         deployments/<chain>.json.
 contract Deploy is GenesisSeed {
     uint256 internal constant CBDC_PER_BANK = 500_000e6; // 1_000_000e6 total M0 (INVARIANT 1)
 
@@ -102,9 +103,9 @@ contract Deploy is GenesisSeed {
         _writeDeployments(d, actors);
     }
 
-    /// @dev Trap #6: START_BLOCK is recorded at deploy time so event scans never start
-    ///      from block 0 on Sepolia. Actor addresses and chainId are included for the
-    ///      relayer (EIP-712 domain, sanity checks) and the Phase 5 directory.ts.
+    /// @dev START_BLOCK is recorded at deploy time so event scans never start from block 0
+    ///      on Sepolia. Actor addresses and chainId are included for the relayer (EIP-712
+    ///      domain, sanity checks) and the frontend's actor directory (directory.ts).
     function _writeDeployments(Deployed memory d, Actors memory actors) internal {
         string memory obj = "deployments";
         vm.serializeAddress(obj, "centralBank", address(d.centralBank));

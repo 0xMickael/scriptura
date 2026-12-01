@@ -14,7 +14,7 @@ import {WCBDC} from "../../src/WCBDC.sol";
 ///         Every payment travels the production path: client-signed EIP-712 intent,
 ///         submitted by a relayer EOA distinct from the payer.
 contract SettlementIntegrationTest is Test {
-    // Genesis constants — see CLAUDE.md "Constants" (recalibrated 2026-06-10)
+    // Genesis constants (mirror script/GenesisSeed.s.sol and script/Deploy.s.sol)
     uint256 internal constant CBDC_PER_BANK = 500_000e6; // 1_000_000e6 total M0
     uint256 internal constant DEP_CLIENT_1 = 2_400_000e6; // alice1 / bob1
     uint256 internal constant DEP_CLIENT_2 = 1_600_000e6; // alice2 / bob2
@@ -182,7 +182,7 @@ contract SettlementIntegrationTest is Test {
 
     function test_InterbankPayment_BreachesRatioAndStillSettles() public {
         // 350_000 / 3_850_000 = 9.09% < 10%: the paying bank flags itself STRESSED but
-        // keeps paying — the ratio is monitored, never enforced per transaction (trap #4).
+        // keeps paying — the ratio is monitored, never enforced per transaction.
         (SettlementEngine.PaymentIntent memory intent, bytes memory signature) =
             _signed(alice1, bankA, bankB, bob1, 150_000e6);
 

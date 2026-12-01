@@ -384,7 +384,7 @@ contract SettlementEngineTest is Test {
     function test_Interbank_EmitsBreachAndStillSettles() public {
         // 700 reserves / 7_700 deposits = 9.09% < 10% threshold. The breach is emitted by
         // the paying BANK contract (factored check), and the payment still settles: the
-        // ratio is a soft, monitored constraint, never a per-transaction gate (trap #4).
+        // ratio is a soft, monitored constraint, never a per-transaction gate.
         SettlementEngine.PaymentIntent memory intent = _intent(alice1, address(bankA), address(bankB), bob1, 300e6);
         bytes memory signature = _sign(alice1Key, intent);
 

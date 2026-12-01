@@ -11,11 +11,12 @@ import {StableEUR} from "../../src/StableEUR.sol";
 import {WCBDC} from "../../src/WCBDC.sol";
 import {SettlementHandler} from "./handlers/SettlementHandler.sol";
 
-/// @notice CLAUDE.md invariant suite (Phase 2 scope: INVARIANTS 1, 2, 4, 5, 7).
-///         The fuzzer drives random bounded payments and freezes through the handler;
+/// @notice Invariant suite — INVARIANTS 1, 2, 3, 4, 5 and 7, numbered as in
+///         docs/contracts.md (6, anti-replay, is covered by unit tests). The fuzzer drives
+///         random bounded payments, sEUR mint/redeem and freezes through the handler;
 ///         these properties must hold after every call sequence.
 contract InvariantsTest is Test {
-    // Genesis constants — see CLAUDE.md "Constants"
+    // Genesis constants (mirror script/GenesisSeed.s.sol and script/Deploy.s.sol)
     uint256 internal constant M0_TOTAL = 1_000_000e6;
     uint256 internal constant CBDC_PER_BANK = 500_000e6;
     uint256 internal constant DEP_CLIENT_1 = 2_400_000e6;
