@@ -1,4 +1,8 @@
+# Env files hold keys: only the templates are committed.
 .env
+.env.*
+!.env.example
+!.env.sepolia.example
 CLAUDE.md
 node_modules/
 contracts/cache/
