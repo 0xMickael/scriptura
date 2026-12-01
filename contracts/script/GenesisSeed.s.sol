@@ -11,7 +11,7 @@ import {DepositToken} from "../src/DepositToken.sol";
 ///         re-running never double-registers, double-credits or over-funds.
 abstract contract GenesisSeed is Script {
     // Genesis deposits: 4M per bank against 500k wCBDC reserves = 12.5% initial ratio
-    // (threshold 10%) — see docs/scenarios.md, "Genesis state".
+    // (threshold 10%) — see docs/design.md, "Three kinds of money".
     uint256 internal constant DEP_CLIENT_1 = 2_400_000e6; // alice1 / bob1
     uint256 internal constant DEP_CLIENT_2 = 1_600_000e6; // alice2 / bob2
 

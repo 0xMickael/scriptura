@@ -1,9 +1,8 @@
 # scriptura
 
-A simulation of the two-tier monetary system on the Sepolia test network: central bank
-money, deposits at two commercial banks, and a stablecoin backed by those deposits, all as
-tokens. A payment between the two banks settles in central bank money, in the same
-transaction.
+A simulation of money in two tiers, on the Sepolia test network. Central bank money,
+deposits at two commercial banks and a stablecoin are all tokens, and a payment between
+the two banks settles in central bank money within one transaction.
 
 *Scriptura* comes from the French *monnaie scripturale*: money that exists as entries in
 banks' books.
@@ -12,139 +11,92 @@ banks' books.
 
 ![Observer dashboard: money by tier, each bank's reserve ratio, the stablecoin's reserves](docs/img/observer.png)
 
-*The observer dashboard, readable without a wallet: money by tier, each bank's reserve
-ratio and health, and the stablecoin's reserves.*
-
-I started this project after an internship on EVM blockchains at the Banque de France. It
-is a personal project, built from public sources, with no connection to the institution.
-The question behind it: money today is a chain of claims, and what keeps a euro at one bank
-equal to a euro at another is settlement in central bank money. What happens to those
-properties when each tier becomes a token on a shared ledger, as the BIS proposes with its
-"unified ledger"? This is a small, simplified model of that question, with two banks and
-fictional money. It does not model any real system.
+I built this project to learn on two sides at once: the EVM (Solidity contracts, signed
+messages, a relayer, an indexer, a front end) and the economics of money (what a deposit
+is, why banks hold reserves, what backs a stablecoin). I started it after an internship on
+EVM blockchains at the Banque de France; it is a personal project, built from public
+sources. It is a simplified simulation and does not model any real system.
 
 ## What it does
 
-- **Three tiers of money.** wCBDC is central bank money and only banks can hold it. DEP-A
-  and DEP-B are deposits that only each bank's registered clients can hold. sEUR is a
-  stablecoin anyone can hold.
-- **Settlement in central bank money.** A payment from a Bank A client to a Bank B client
-  burns the payer's deposits, moves the same amount of wCBDC between the two banks'
-  reserves, and mints the payee's deposits, in one transaction. A payment within one bank
-  is a book transfer and moves no reserves.
-- **Reserves under stress.** Banks start with 12.5% reserves. Falling below the 10%
-  threshold raises an alert but the payment goes through; only a bank without the reserves
-  to settle stops paying.
-- **A stablecoin backed by deposits.** The issuer is itself a client of Bank A. sEUR is
-  minted only when deposits reach its vault, in the same transaction, and no admin can
-  mint. Freezing Bank A blocks minting and redemption while sEUR keeps circulating.
-- **No gas for visitors.** Clients sign EIP-712 intents, or EIP-3009 authorisations for
-  sEUR, and a relayer submits them and pays the gas. The contracts check every signature
-  again, so the relayer cannot move anyone's money.
-- **Open onboarding.** Any wallet can join a bank and receive test euros, once per address
-  and capped, through a narrow role the relayer holds on each bank.
+- **Three kinds of money.** wCBDC is central bank money and only banks hold it. DEP-A and
+  DEP-B are deposits at two banks, held only by each bank's clients. sEUR is a stablecoin
+  that anyone can hold, backed by deposits at Bank A.
+- **Payments between banks.** Paying a client of the other bank burns deposits at one bank,
+  moves the same amount of central bank money between the two banks and mints deposits at
+  the other, in one transaction. A payment within one bank only moves deposits.
+- **Reserves.** A payment fails only when the paying bank lacks the reserves to settle it.
+  Falling below a 10% reserve ratio raises an alert, and a bank can be frozen.
+- **No gas for visitors.** Visitors sign messages and a relayer submits them and pays the
+  gas. The contracts check every signature, so the relayer cannot move anyone's money.
 
-Left out on purpose: interest and lending, money creation by credit, a lender of last
-resort, a market price for sEUR, several chains, identity checks.
-[docs/design.md](docs/design.md) explains each simplification.
+Left out on purpose: interest, lending, a market price for sEUR, identity checks.
+[docs/design.md](docs/design.md) lists what the model simplifies.
 
 ## How it works
 
 ```text
-  wallet ── signs intents ──▶ front (static) ──▶ relayer ── submits, pays gas ──▶ contracts
-                                   │                                                  │
-                                   └──── history ◀── indexer ◀────── events ──────────┘
+  wallet ── signs ──▶ front ──▶ relayer ── submits ──▶ contracts on Sepolia
+                        │                                     │
+                        └─ history ◀── indexer ◀── events ────┘
 ```
 
-Seven contracts, nine instances on Sepolia: CentralBank and its wCBDC, two CommercialBanks
-that each deploy their deposit token, the SettlementEngine, and StableCo with its sEUR. The
-relayer holds a single key, its own, and keeps no state. The indexer, built on Ponder, turns
-events into history. The front reads balances straight from the chain.
-
-The relayer and the indexer run on free instances that sleep when nobody uses them. The
-first visit after a quiet period waits about a minute for them to wake, and the page says
-so. Everything on-chain works in the meantime. [docs/architecture.md](docs/architecture.md)
-covers the contracts, the services, the hosting and the deployed addresses.
+Seven Solidity contracts handle the money; the relayer (Fastify) submits signed messages;
+the indexer (Ponder) turns contract events into history; the front (React) reads balances
+from the chain directly. The relayer and the indexer run on free instances that sleep when
+idle, so the first visit after a quiet period waits about a minute, with a banner.
+[docs/architecture.md](docs/architecture.md) has the details and the deployed addresses.
 
 ## Try it
 
-On the [live site](https://scriptura-demo.vercel.app), the dashboard needs no wallet. To
-act:
+On the [live site](https://scriptura-demo.vercel.app), the dashboard needs no wallet. To act:
 
-1. Connect MetaMask on Sepolia. A brand-new account works: you need no Sepolia ETH, since
-   the relayer pays the gas.
+1. Connect MetaMask on Sepolia. A new account works: you need no Sepolia ETH.
 2. Click **Join / get test euros**, pick a bank, and receive 100,000 test euros.
-3. Pay a client of the other bank and watch the settlement: your bank's reserves fall and
-   the other bank's rise. Then mint some sEUR.
-4. Use **Explore as** to open the bank, issuer and central bank dashboards read-only.
+3. Pay a client of the other bank and watch both banks' reserves move. Then mint sEUR.
+4. Use **Explore as** to see the bank, issuer and central bank dashboards.
 
-Each connection can onboard three wallets a day.
-
-To run everything locally, you need [Foundry](https://getfoundry.sh), Node.js 20 or newer
-and GNU Make. On Windows, use Git Bash.
+To run the tests (requires [Foundry](https://getfoundry.sh)):
 
 ```sh
 git clone --recurse-submodules https://github.com/0xMickael/scriptura
-cd scriptura && cp .env.example .env
-(cd relayer && npm ci) && (cd indexer && npm ci) && (cd frontend && npm ci)
-make anvil          # terminal 1: local chain
-make deploy-local   # terminal 2: contracts and the genesis state, then:
-make relayer        # terminal 2
-make indexer        # terminal 3
-make front          # terminal 4: http://localhost:5173
+cd scriptura && make test
 ```
-
-The local `.env` already holds Anvil's public test accounts for every role.
 
 ## Tests
 
-150 Foundry tests: 132 unit tests, one file per contract; 17 integration tests that run the
-[scenarios](docs/scenarios.md) step by step; and an invariant campaign that checks six
-properties after each of about 8,000 random payments, mints, redemptions and freezes, such
-as "a payment never creates central bank money", "sEUR is always fully backed" and "only
-registered clients hold deposits". The campaign tolerates no revert, and `forge test`
-counts it as one test. The relayer and the front add 33 and 32 tests. See
-[docs/testing.md](docs/testing.md).
-
-```sh
-make test
-```
+150 Foundry tests: 132 unit tests, 17 integration tests that replay each flow with numbers,
+and an invariant campaign that checks six properties after every random payment, mint,
+redemption or freeze, such as "a payment never creates central bank money" and "sEUR is
+always fully backed". `forge test` counts the campaign as one test. The relayer and the
+front add 65 tests. See [docs/testing.md](docs/testing.md).
 
 ## What I learned
 
-- **A testnet changes under a deployed project.** Between the first deployment in July and
-  the redeploy in December, Sepolia activated the Glamsterdam upgrade, which reprices state
-  creation. Deploying one bank contract now costs 16.6M gas, against 2.4M under the
-  previous rules, and deploying StableCo exceeds the 16.7M per-transaction cap yet goes
-  through, because state creation is now metered apart from execution. I measured all of
-  it on a fork of Sepolia before spending anything.
-- **For an indexer, the RPC limit that matters is the log range.** Alchemy's free plan
-  returns 10 blocks per log query, PublicNode keeps only about two days of logs, and a free
-  Infura key alone answers too slowly for Ponder, which never slows below 3 requests per
-  second. Together, Infura and PublicNode start the indexer in seconds. The endpoints I
-  used in July no longer work at all: one provider moved Sepolia to paid plans, the other
-  stopped answering.
-- **Resuming a deployment runs the script again.** `forge script --resume` resends the
-  saved transactions, but it also re-executes the script, which rewrote the deployment file
-  with addresses that were never deployed. The broadcast receipts are the source of truth,
-  and the committed file was rebuilt from them.
+- **A reserve ratio is not what stops a bank.** The euro area's reserve requirement is 1%,
+  averaged over several weeks, and banks hold far more. What stops a payment is a lack of
+  liquidity, so the contracts block only on missing reserves and merely report a ratio.
+- **For an indexer, free RPC plans differ on log queries.** How many blocks one query may
+  cover, and how far back logs are kept, mattered more than request quotas. Two free
+  endpoints together did what neither did alone.
+- **`forge script --resume` runs the script again.** After a resumed deployment, the file it
+  wrote listed contracts that were never deployed. The transaction receipts were the source
+  of truth.
 
 ## Documentation
 
 | Document | Content |
 |---|---|
-| [docs/design.md](docs/design.md) | The mechanisms the model explores, how the contracts answer them, what is simplified, and the sources |
-| [docs/architecture.md](docs/architecture.md) | Contracts, roles, services, hosting, deployed addresses and reference transactions |
-| [docs/scenarios.md](docs/scenarios.md) | Twelve walk-throughs with numbers, each run by a test |
+| [docs/design.md](docs/design.md) | What the model represents and what it simplifies |
+| [docs/architecture.md](docs/architecture.md) | Contracts, services, hosting, deployed addresses |
 | [docs/decisions.md](docs/decisions.md) | Each design decision, the alternatives considered and why |
-| [docs/testing.md](docs/testing.md) | The seven invariants and how the suites check them |
-| [docs/threat-model.md](docs/threat-model.md) | What each key can do, attack surfaces and accepted risks |
+| [docs/testing.md](docs/testing.md) | The invariants and how the tests check them |
+| [docs/threat-model.md](docs/threat-model.md) | What each key can do, threats and accepted risks |
 
 ## Feedback
 
-This is a simulation on a test network, with fictional money and test keys. It has not
-been audited. If you spot an error or would design something differently, please
-[open an issue](https://github.com/0xMickael/scriptura/issues).
+This is a learning project. If you have a question, spot an error, or want to suggest a
+different approach, please [open an issue](https://github.com/0xMickael/scriptura/issues).
 
 ## License
 

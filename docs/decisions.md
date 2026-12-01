@@ -1,158 +1,113 @@
 # Design decisions
 
-Each decision, the alternatives considered and the reason. D1 to D12 were made while
-building the first version (June and July 2026); D13 to D16 came with the redeploy and the
-public hosting (December 2026). [architecture.md](architecture.md) describes how the result
-works.
+Each decision, the alternatives considered and the reason. D1 to D10 were made while building
+the first version (June and July 2026); D11 to D13 came with the public hosting
+(December 2026). [architecture.md](architecture.md) describes how the result works.
 
-**Goals:** model settlement between two tiers of money and a deposit-backed stablecoin,
-with every monetary rule enforced by a contract and checked by a test; let a visitor use it
-without installing anything or holding test ETH.
+**Goals:** enforce every monetary rule in a contract and check it with a test; let a visitor
+use the demo without installing anything or holding test ETH.
 
-**Non-goals:** lending, interest, credit creation, a market price for sEUR, identity checks,
-production key management.
+**Non-goals:** lending, interest, a market price for sEUR, identity checks, production key
+management.
 
-## On-chain
+## D1 — Each institution deploys its own token
 
-### D1 — Each institution deploys its own token
+CentralBank deploys wCBDC in its constructor, each CommercialBank its deposit token, StableCo
+its sEUR. No account ever holds a token's powers, even for one block.
 
-CentralBank deploys wCBDC in its constructor, each CommercialBank its deposit token,
-StableCo its sEUR. The token is born with its institution as sole administrator, so no
-account ever holds its powers, even briefly.
+*Rejected:* deploying tokens first and granting roles afterwards, which leaves a window where
+the deployer holds every power.
 
-*Rejected:* deploying tokens separately and granting roles afterwards. It leaves a window in
-which the deployer holds every power, and a missed revocation becomes permanent.
+## D2 — Holder rules in the transfer hook
 
-### D2 — Holder rules in the ERC-20 transfer hook
+wCBDC accepts only allowlisted banks, and each deposit token only its bank's clients, checked
+in the ERC-20 `_update` hook that every transfer, mint and burn goes through.
 
-wCBDC accepts only allowlisted banks and deposit tokens accept only their bank's registered
-clients, each enforced in a few lines of the token's `_update` hook, which every transfer,
-mint and burn goes through.
+*Rejected:* ERC-1404 or ERC-3643. They standardise transfer restrictions for regulated
+tokens, which is more than two holder rules need.
 
-*Rejected:* ERC-1404, which would standardise how a restriction is reported but not what it
-is; ERC-3643, the production answer with identity claims and compliance modules, which
-would add a large surface for a two-rule system. Both are the upgrade path for a regulated
-deployment.
+## D3 — A low ratio alerts, only missing reserves block
 
-### D3 — A ratio breach is reported, only a lack of reserves blocks
+Settlement reverts only when the paying bank cannot cover the amount. Below the 10% threshold
+it emits an event and goes through.
 
-Settlement reverts only when the paying bank cannot cover the amount. Falling below the
-10% threshold emits `ReserveRatioBreached`, and anyone can call the check.
+*Rejected:* blocking payments below the threshold. A ratio is monitored over time; what stops
+a payment is liquidity.
 
-*Rejected:* blocking payments below the threshold. It conflates supervision with
-liquidity, and it would hide the gradual stress the model is meant to show.
+## D4 — sEUR is minted only against reserves, all at Bank A
 
-### D4 — No admin mint for sEUR
+StableCo mints sEUR in the same transaction as the deposits arrive, and burns it before they
+leave. There is no admin mint; the operator can only pause. All reserves are DEP-A.
 
-sEUR is minted only when deposits reach the vault, in the same transaction, and burned
-before deposits leave. The operator can only pause.
+*Rejected:* a privileged minter, which is needed only when reserves sit off-chain;
+diversified reserves, which would hide the dependency on Bank A that the model shows.
 
-*Rejected:* a privileged minter, as issuers whose reserves sit off-chain need. With
-reserves on-chain, a minter would add a trust assumption and nothing else. Coverage is
-tested as an invariant instead.
+## D5 — Signed intents that anyone can submit
 
-### D5 — StableCo keeps all its reserves at one bank
+Clients sign EIP-712 intents and the relayer submits them, but the contracts accept a valid
+intent from any sender.
 
-All reserves are DEP-A, so a problem at Bank A is a problem for sEUR.
+*Rejected:* letting only the relayer submit, which would let it block clients; having clients
+send transactions, which would require test ETH from every visitor.
 
-*Rejected:* diversified reserves, as MiCA requires. More realistic, but it would dilute the
-contagion channel the model exists to show.
+## D6 — Separate nonces per contract
 
-### D6 — Signed intents, and an engine that accepts any sender
+Sequential nonces for payments and for mint and redeem, random ones for sEUR authorisations.
 
-Clients sign EIP-712 intents and a relayer submits them. The engine and StableCo accept a
-valid intent from anyone, so a client whose relayer refuses can submit it and pay the gas.
+*Rejected:* one shared scheme. EIP-3009 requires random nonces, while sequential ones keep a
+client's actions in order.
 
-*Rejected:* letting only the relayer submit, which would make censorship contractual;
-having clients send transactions themselves, which would require every visitor to hold test
-ETH.
+## D7 — One key per role, no mnemonic
 
-### D7 — Three nonce namespaces, kept separate
+Each operator and the relayer has its own key; clients exist only as addresses.
 
-Sequential nonces for payment intents and for mint and redeem intents, random 32-byte
-nonces for sEUR authorisations.
+*Rejected:* one seed for every account, which would let the backend derive clients' keys and
+sign for them.
 
-*Rejected:* one shared scheme. EIP-3009 requires random nonces, and sequential ones give
-ordering and an easy "one action in flight" rule for the other two.
-
-### D8 — Redeploy rather than upgrade
-
-No proxy. A new version is a new deployment and a new `deployments/<chain>.json`.
-
-*Rejected:* upgradeable proxies. They add an admin who can change every rule, which is the
-opposite of what the contracts try to show.
-
-## Off-chain
-
-### D9 — No mnemonic; one key per server role, addresses only for clients
-
-Each operator and the relayer has its own key. Clients appear in the configuration as
-addresses; their keys stay in their wallets.
-
-*Rejected:* an HD mnemonic. One seed would hold every secret, and it would let the backend
-derive the clients' keys and sign as them.
-
-### D10 — A narrow onboarding role instead of shared test accounts
+## D8 — A narrow role for onboarding
 
 The relayer holds `FAUCET_ROLE` on both banks: `onboard()` registers an address and credits
 it once, at most 1,000,000.
 
-*Rejected:* publishing test client keys, which would let any visitor act as any client;
-giving the relayer the operator role, which would let it freeze banks.
+*Rejected:* publishing test client keys, so anyone could act as anyone; giving the relayer the
+operator role, so it could freeze banks.
 
-### D11 — No database for the relayer
+## D9 — No database outside the indexer
 
-The relayer rebuilds its state at boot from the chain and the deployments file, and its
-idempotency cache can be lost: a replayed intent then fails on its nonce.
+The relayer rebuilds its state from the chain at boot. Its cache of recent intents can be
+lost: a repeated intent then fails on its nonce.
 
-*Rejected:* a database of intents. It would duplicate state the chain already holds and
-add a failure mode.
+*Rejected:* storing intents, which would duplicate what the chain already holds.
 
-### D12 — Ponder with a hand-written REST API
+## D10 — Ponder and a small REST API for history
 
-The indexer turns events into eight tables; a small Hono API returns plain JSON.
+The indexer turns events into eight tables, and a Hono API returns plain JSON.
 
-*Rejected:* scanning events from the browser on every load (slow, and it puts log queries
-on the visitor's RPC); The Graph (a hosted dependency for one demo); Ponder's generated
-GraphQL (ties the front to the schema's naming).
+*Rejected:* reading event history from the browser on every visit, which is slow; Ponder's
+generated GraphQL, which ties the front to table names.
 
-## Hosting
+## D11 — Free hosting that sleeps, with a banner
 
-### D13 — Free tiers that sleep, and a front that says so
+The front is on Vercel; the relayer and the indexer on Render's free plan, which sleeps after
+15 minutes; the database on Neon. The front wakes the services at load and says so.
 
-The front is on Vercel; the relayer and the indexer on Render's free plan, which sleeps
-after 15 minutes; the indexer's database on Neon. The front wakes both services at load and
-shows a banner until they answer. Everything on-chain works during the wait.
+*Rejected:* always-on paid instances, about 10 to 15 dollars a month, for a demo visited a
+few times a week.
 
-*Rejected:* paid always-on instances (about 10 dollars a month on Railway, 14 or more on Render) and
-a single virtual server (cheaper, but its maintenance falls on me). A demo visited a few
-times a week does not need to stay awake.
+## D12 — Two RPC endpoints for the indexer
 
-### D14 — Two RPC endpoints for the indexer
+A free Infura key keeps every log but answered too slowly on its own: a 281-block catch-up
+stalled. PublicNode is fast but keeps about two days of logs. Together they catch up in
+seconds, and a daily wake-up keeps catch-ups within PublicNode's window. Each deployed commit
+gets its own database schema, so a restarted indexer resumes instead of rebuilding.
 
-The indexer reads logs through a free Infura key and the public PublicNode endpoint, in
-ranges of 10,000 blocks. Measured on Sepolia: Infura alone answers too few requests per
-second for Ponder, which never slows below 3 per second, and stalled a 281-block catch-up;
-PublicNode alone keeps only about two days of logs; together they catch up in seconds. A
-daily wake-up keeps catch-ups inside PublicNode's window.
-
-*Rejected:* Alchemy's free plan (10 blocks per log query); dRPC's free plan (no Sepolia); a
+*Rejected:* Alchemy's free plan (10 blocks per log query), dRPC's free plan (no Sepolia), a
 paid plan.
 
-### D15 — One database schema per deployed commit
+## D13 — Rate limits on the visitor's real IP
 
-The indexer runs with `--schema c_<commit>`. When Render wakes or restarts the same commit,
-Ponder resumes from its checkpoint; a new commit starts a fresh schema, rebuilt mostly from
-Ponder's RPC cache.
+3 onboardings per IP per day, 200 per day in total, 30 intents per IP per minute. On Render
+the visitor's IP is three proxies back, so the relayer trusts exactly three; a forged
+`X-Forwarded-For` header is ignored, which I checked against the deployed relayer.
 
-*Rejected:* a fixed schema. Ponder refuses to reuse a schema after the indexing code
-changes, so every code change would need a manual reset.
-
-### D16 — Rate limits keyed on the visitor's IP, three proxies back
-
-The relayer limits onboarding to 3 per IP per day and 200 per day in total, and intents to
-30 per IP per minute. On Render the visitor's IP is three hops back (Cloudflare, Render's
-proxy, the app), so `TRUST_PROXY=3`; I checked it with a forged `X-Forwarded-For` header.
-
-*Rejected:* trusting the first `X-Forwarded-For` entry, which any client can forge; no
-limits, which would let one script drain the relayer's gas.
+*Rejected:* trusting the first `X-Forwarded-For` entry, which any client can forge.
