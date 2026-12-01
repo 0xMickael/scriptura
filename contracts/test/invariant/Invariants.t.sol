@@ -12,7 +12,7 @@ import {WCBDC} from "../../src/WCBDC.sol";
 import {SettlementHandler} from "./handlers/SettlementHandler.sol";
 
 /// @notice Invariant suite — INVARIANTS 1, 2, 3, 4, 5 and 7, numbered as in
-///         docs/contracts.md (6, anti-replay, is covered by unit tests). The fuzzer drives
+///         docs/testing.md (6, anti-replay, is covered by unit tests). The fuzzer drives
 ///         random bounded payments, sEUR mint/redeem and freezes through the handler;
 ///         these properties must hold after every call sequence.
 contract InvariantsTest is Test {

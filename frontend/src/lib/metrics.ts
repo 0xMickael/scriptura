@@ -1,6 +1,6 @@
 /**
  * Pure metric helpers derived from on-chain reads (testable, no I/O). Health states follow
- * docs/project.md (key mechanisms); ILLIQUID is surfaced statically when reserves are exhausted, and
+ * docs/design.md (section 3); ILLIQUID is surfaced statically when reserves are exhausted, and
  * reactively when an interbank settlement reverts with InsufficientReserves.
  */
 

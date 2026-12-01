@@ -1,87 +1,84 @@
 # Threat model
 
-> Proportionate by design: this is an educational system on a testnet, so the model focuses
-> on what is genuinely load-bearing — signature/replay safety, key blast radius, and the
-> honest single point of failure — and skips security theater. The last line of defense is
-> always the same: **authorization lives on-chain (`onlyRole` / signature checks), nowhere
-> else**; every off-chain check exists only to save gas on doomed transactions.
+A testnet simulation with fictional money, so this model covers what actually matters:
+signature and replay safety, what each key can do if it leaks, and the services the demo
+depends on. One rule holds throughout: authorisation is enforced on-chain, by roles and
+signature checks. Every off-chain check only avoids spending gas on a transaction that
+would fail.
 
-## 1. Powers and blast radius
+## 1. Powers and worst cases
 
-What each key can do, and the worst case if it leaks:
-
-| Key | Powers | Worst case if compromised |
+| Key | Powers | If it leaks |
 |---|---|---|
-| Central bank operator | Bank allowlist, M0 mint/burn, ratio threshold, engine/StableCo wiring | Full monetary takeover — **god mode by design** (it models the sovereign; V1 accepts this trust anchor) |
-| Bank operator (A/B) | Register/remove clients, unlimited `creditClient`, freeze/unfreeze, engine wiring for its bank | Inflate its own M1 (realistic — "loans make deposits"), freeze its bank; cannot touch the other bank, M0 or sEUR |
-| StableCo operator | `pause()` / `unpause()` issuance — nothing else | Halt mint/redeem. Cannot mint sEUR (no such function exists), cannot move reserves |
-| Relayer | Its own gas + `FAUCET_ROLE` (`onboard` only) | Spend its own sETH; create test deposits capped at `MAX_FAUCET_CREDIT` per address, one-shot. **Cannot** impersonate clients (it holds no client keys and none are derivable — no mnemonic), freeze, or rewire |
-| Client | Sign intents over their own funds | Loss limited to that client's balances |
+| Central bank operator | Allowlist banks, issue and destroy central bank money, set the threshold, wire the engine and StableCo | Full control of the monetary system. Accepted: it models the sovereign |
+| Bank operator (A or B) | Register and remove clients, credit clients without limit, freeze, wire its bank | Inflate its own deposits or freeze its bank. It cannot touch the other bank, central bank money or sEUR |
+| StableCo operator | Pause and unpause issuance | Halt minting and redemption. It cannot mint sEUR or move reserves |
+| Relayer | Spend its own gas; `onboard()` on both banks | Drain its own Sepolia ETH; onboard addresses once each, at most 1,000,000 test euros each. It cannot sign for a client, freeze or rewire anything |
+| Client | Sign intents over its own balances | Loss limited to that client |
 
-The deliberate shape: powers decrease sharply down the table, and the component most
-exposed to the internet (the relayer) holds the least.
+Powers shrink down the table, and the component exposed to the internet, the relayer,
+holds the least. Only the relayer's key lives on a server; the operator keys stay with the
+deployer.
 
 ## 2. Attack surfaces
 
-**Replay & signature forgery.** All client authority is EIP-712, domain-bound to
-`chainId` + contract instance, with three separate anti-replay namespaces (sequential
-engine nonces, sequential StableCo nonces, random EIP-3009 nonces) plus
-deadlines/validity windows; recovery uses OZ `ECDSA` (malleability-safe). A replayed
-intent is refused off-chain (idempotency cache, nonce pre-check) and, decisively,
-on-chain. Covered by unit tests (replay, gap, expiry, tampered payloads, wrong signer).
+**Replay and forged signatures.** Client authority is EIP-712, bound to the chain id and
+the contract address, with three separate nonce namespaces and expiry on every intent.
+Signatures are recovered with OpenZeppelin's `ECDSA`, which rejects malleable signatures. A
+replayed intent is refused by the relayer and, decisively, on-chain. Unit tests cover
+replay, nonce gaps, expiry, tampered fields and wrong signers.
 
-**Relayer censorship / downtime — the assumed SPOF.** The relayer is a single point of
-failure, accepted and documented (real settlement infrastructure has the same shape —
-TARGET2's October 2020 outage stopped euro settlement for ~10 hours). Two mitigations are
-structural: censorship is *operational, never contractual* — the engine and StableCo
-accept a valid signed intent from **any** submitter, so a client can always self-relay by
-paying their own gas; and sEUR's direct `transfer()` path needs no relayer at all. A V2
-scenario stages exactly this failure.
+**The relayer as a single point of failure.** Accepted and documented. Two properties limit
+it: the contracts accept a valid intent from any sender, so a client can submit their own
+and pay the gas; and sEUR moves by plain `transfer()` without any relayer. Real settlement
+systems have the same shape: TARGET2 stopped for almost ten hours on 23 October 2020.
 
-**Relayer gas drain.** A malicious client can submit an unbounded stream of *valid*
-micro-intents (they pass every pre-check) and burn the relayer's sETH. Accepted in V1
-(known genesis clients + one-shot faucet visitors; `fund-check` alerts on low balance).
-Hardening path: per-address rate limiting at the HTTP layer, minimum amounts.
+**Draining the relayer's gas.** Every valid intent costs the relayer gas. On the hosted
+demo the relayer accepts 30 intents per IP per minute and 3 onboardings per IP per day,
+with a cap of 200 onboardings a day in total. The relayer watches its own balance, and the
+daily workflow fails when it runs low. Many addresses behind many IPs can still spend gas:
+the cost is test ETH.
 
-**Faucet abuse (Option B).** `onboard` is capped on-chain per address and one-shot
-(`AlreadyClient`), so the guarantee survives any relayer bug. Sybil onboarding across many
-fresh addresses remains possible — each costs the relayer gas and mints only capped *test*
-deposits (it grows M1, which the design treats as realistic operator credit). Off-chain
-rate limiting is a documented future hardening, not a V1 control.
+**Forged client IPs.** The rate limits key on the visitor's IP, read from
+`X-Forwarded-For`. The relayer trusts exactly the three proxies in front of it on Render
+(`TRUST_PROXY=3`), so an IP a client writes into that header is ignored. Checked with a
+forged header against the deployed relayer.
 
-**Key management.** No HD mnemonic exists anywhere: a single seed would both concentrate
-all secrets and let the backend *derive* client keys — i.e. forge their signatures. The
-"EOA decides" boundary is cryptographic, not conventional. Operator keys on Sepolia are
-throwaway testnet keys in a gitignored `.env` (an encrypted keystore is the documented
-production posture); client keys exist only in wallets.
+**Onboarding abuse.** `onboard()` is capped and one-shot per address on-chain, whatever
+the relayer does. New addresses can still be onboarded one after the other; each one only
+adds capped test deposits, which the model treats as bank credit.
 
-**Frontend/relayer checks are UX, not security.** Role-gated panels and pre-simulations
-improve feedback; every privileged call is re-verified on-chain. Rendering an admin panel
-to the wrong wallet yields reverts, not power.
+**Keys.** No mnemonic exists. One seed would hold every secret and let the backend derive
+the clients' keys; separate keys keep the boundary cryptographic. The keys are throwaway
+testnet keys in gitignored files and in Render's environment settings. An encrypted
+keystore would be the next step for anything beyond a testnet.
 
-**EIP-3009 submission semantics.** `transferWithAuthorization` is submitter-agnostic: a
-front-runner who "steals" the call changes nothing — `from`, `to` and `value` are fixed by
-the signature, and the nonce burns once. Where the payee must be the submitter,
-`receiveWithAuthorization` (`msg.sender == to`) exists; `cancelAuthorization` lets a
-signer kill a leaked, unused authorization.
+**Front-end checks.** Role-gated panels and simulations improve feedback only. A privileged
+call from the wrong account reverts on-chain.
 
-**Monetary-design "non-vulnerabilities".** Three things that look like findings but are
-the design: `creditClient` is unlimited (commercial banks create money by lending — the
-bank operator is a trusted role and the invariant suite deliberately excludes it); a ratio
-breach never blocks payments (soft constraint — only `InsufficientReserves` does); and
-sEUR has no admin mint *to remove the trust assumption*, not by omission (coverage is
-invariant-tested instead).
+**EIP-3009 front-running.** Anyone can submit a `transferWithAuthorization`, but the
+signature fixes sender, recipient and amount, and the nonce is used once, so a front-runner
+changes nothing. `receiveWithAuthorization` requires the payee to submit, and
+`cancelAuthorization` lets a signer invalidate an unused authorisation.
 
-## 3. What the invariants defend
+**Things that look like findings but are the design.** Bank operators can credit clients
+without limit, as lending creates deposits. A ratio breach never blocks a payment; only
+missing reserves do. sEUR has no admin mint on purpose, to remove a trust assumption.
 
-The seven invariants ([contracts.md](contracts.md)) are the security
-spec in executable form: constant M0, settlement coupling, 100% sEUR coverage, holder
-restrictions on wCBDC/DEP, no-replay, value conservation. They run as fuzzed
-state-machine tests (`fail_on_revert`, production signing paths) — an exploit in scope for
-this model would have to falsify one of them.
+## 3. Dependencies
 
-## 4. Out of scope
+The demo relies on Vercel, Render, Neon and three RPC providers (Alchemy for the relayer,
+Infura and PublicNode for the indexer). An outage takes the demo down or delays its history
+but cannot move funds: the chain enforces every rule, and the indexer can be rebuilt from
+it. A compromised RPC could lie to the indexer or the front about state; on a testnet with
+fictional money this is accepted.
 
-MEV/ordering games on a testnet, gas-price griefing, RPC-provider compromise, contract
-upgradeability (none exists — redeploy is the upgrade path), oracles (none), and economic
-attacks requiring a secondary market (no AMM until V3).
+## 4. What the invariants defend
+
+The seven invariants in [testing.md](testing.md) are the security specification in
+executable form. An attack within this model would have to break one of them.
+
+## 5. Out of scope
+
+Ordering games and MEV on a testnet, gas-price griefing, contract upgrades (there are
+none), oracles (there are none), and attacks that need a market for sEUR (there is none).
