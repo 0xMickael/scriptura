@@ -61,6 +61,9 @@ The relayer's 33 tests cover intent validation and hashing, the cache of recent 
 the rate limits behind a proxy. The front's 32 tests cover role detection, ratios, amount
 parsing, intent building and the service checks.
 
-The full flow (joining with a new wallet, paying within and between banks, minting sEUR) was
-also run by hand against the Sepolia deployment. There is no CI workflow: the suites run
-locally.
+The full flow was also run by hand against the Sepolia deployment, through the local stack
+and the hosted demo, with new wallets holding no Sepolia ETH: joining each bank, paying
+within and between banks, minting sEUR from both banks, redeeming it from Bank B, and sending
+sEUR by signature. The transactions are listed in
+[architecture.md](architecture.md#deployment-on-sepolia). There is no CI workflow: the suites
+run locally.

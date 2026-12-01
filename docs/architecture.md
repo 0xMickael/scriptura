@@ -155,13 +155,17 @@ The addresses are committed in [`deployments/sepolia.json`](../deployments/sepol
 | Central bank operator (deployer) | [`0xDb4d72A11A9b981Aa7993571B138C7370f0882F7`](https://sepolia.etherscan.io/address/0xDb4d72A11A9b981Aa7993571B138C7370f0882F7) |
 | Relayer | [`0x64ee32056602E60B1734505b6728328F736061F8`](https://sepolia.etherscan.io/address/0x64ee32056602E60B1734505b6728328F736061F8) |
 
-Transactions on this deployment:
+Transactions on this deployment, sent from new wallets that held no Sepolia ETH; the relayer
+submitted every one and paid the gas:
 
 | Flow | Transaction |
 |---|---|
 | Payment from Bank A to Bank B: DEP-A burned, wCBDC moved, DEP-B minted | [`0xe53a…6ed7`](https://sepolia.etherscan.io/tx/0xe53a655a9e7ebe8ae692291e4dd3b95d98a9671294fe8b9f65f366f22ad16ed7) |
 | Payment within Bank A | [`0x7b79…c7ad`](https://sepolia.etherscan.io/tx/0x7b79b97547a2e9c2d5edf30639564d1d3f6303aa769e6e6764413fe385e4c7ad) |
 | sEUR minted by a Bank A client | [`0x5f5f…3b41`](https://sepolia.etherscan.io/tx/0x5f5fd8b791a2ff1ddd297d2c558f0cf00ccbf0eb858153cf128b469795803b41) |
+| sEUR minted by a Bank B client: DEP-B burned, wCBDC moved B→A, DEP-A to the vault, sEUR minted | [`0xbf7b…de91`](https://sepolia.etherscan.io/tx/0xbf7b1241b86c9cd5e889629f0651c0b9b7459555677d39ba4ee3bc80ae1ade91) |
+| sEUR redeemed by a Bank B client: the mirror, sEUR burned first | [`0x5857…5336`](https://sepolia.etherscan.io/tx/0x5857d6efe1a0802a309672f60eee436c192cd3911fad461947c00b072cc45336) |
+| sEUR sent by signature (EIP-3009) | [`0x24a1…1c0c`](https://sepolia.etherscan.io/tx/0x24a197a54e2367e99fc95d49c084844fa285e60151ea85d969f8981aa4301c0c) |
 
 ## Keys and local runs
 
