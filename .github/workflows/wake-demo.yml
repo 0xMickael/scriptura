@@ -12,6 +12,12 @@
 # variables → Actions → Variables); without them the jobs are skipped. Scheduled workflows run
 # from the default branch only, GitHub may delay or drop a scheduled run under load, and it
 # pauses schedules after 60 days without repository activity.
+#
+# Since this workflow was added, GitHub has not created a single scheduled run for it (other
+# repositories report the same since November 2026). Until it does, an external cron service
+# (cron-job.org) calls the workflow_dispatch API instead: every hour with check_relayer=false,
+# and once a day with the default. GitHub answers that call at once and the jobs below do the
+# waiting, which the service's 30-second request timeout would not allow.
 
 name: Wake demo services
 
@@ -20,6 +26,11 @@ on:
     - cron: "23 * * * *" # every hour: wake the indexer
     - cron: "53 4 * * *" # every day at 04:53 UTC: also check the relayer
   workflow_dispatch:
+    inputs:
+      check_relayer:
+        description: Also check that the relayer is up and funded
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -49,7 +60,11 @@ jobs:
   check-relayer:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: vars.DEMO_RELAYER_URL != '' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '53 4 * * *')
+    # An API call may pass the input as the string "false" rather than a boolean: accept both forms.
+    if: >-
+      vars.DEMO_RELAYER_URL != '' && (github.event.schedule == '53 4 * * *' ||
+      (github.event_name == 'workflow_dispatch' &&
+      (inputs.check_relayer == true || inputs.check_relayer == 'true')))
     env:
       RELAYER_URL: ${{ vars.DEMO_RELAYER_URL }}
     steps:
