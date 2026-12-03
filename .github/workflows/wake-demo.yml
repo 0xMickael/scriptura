@@ -1,32 +1,39 @@
-# Daily wake-up + health check of the hosted demo.
+# Hourly wake-up of the indexer, daily health check of the relayer.
 #
 # The relayer and the indexer run on free web services that sleep after ~15 min without traffic.
-# Waking the indexer once a day keeps each catch-up short: the blocks it missed stay within the
-# ~2 days of logs the keyless PublicNode endpoint still serves, so the RPC pool stays fast.
-# The job fails (and GitHub emails the repository owner) if the indexer does not come back or if
-# the relayer is down or below its gas threshold.
+# A sleeping indexer must catch up on every block it missed before reporting ready, and on the free
+# instance's 0.1 CPU that is slow: 28 hours of blocks took about five minutes (measured
+# 2026-12-03). Waking it every hour keeps each catch-up to about 300 blocks, so a visitor's
+# wake-up is mostly the instance starting. Each wake keeps it up ~15 minutes: about 200 of the
+# 750 free instance hours a month. Once a day the workflow also checks that the relayer is up and
+# funded. A failed run makes GitHub email the repository owner.
 #
-# Setup: set the repository variables DEMO_INDEXER_URL and DEMO_RELAYER_URL (Settings → Secrets
-# and variables → Actions → Variables); until then the job is skipped. Scheduled workflows only
-# run from the default branch, and GitHub pauses them after 60 days without repository activity.
+# Setup: the repository variables DEMO_INDEXER_URL and DEMO_RELAYER_URL (Settings → Secrets and
+# variables → Actions → Variables); without them the jobs are skipped. Scheduled workflows run
+# from the default branch only, GitHub may delay or drop a scheduled run under load, and it
+# pauses schedules after 60 days without repository activity.
 
 name: Wake demo services
 
 on:
   schedule:
-    - cron: "17 4 * * *" # every day at 04:17 UTC
+    - cron: "23 * * * *" # every hour: wake the indexer
+    - cron: "53 4 * * *" # every day at 04:53 UTC: also check the relayer
   workflow_dispatch:
 
 permissions: {}
 
+concurrency:
+  group: wake-demo
+  cancel-in-progress: false
+
 jobs:
-  wake:
+  wake-indexer:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: vars.DEMO_INDEXER_URL != '' && vars.DEMO_RELAYER_URL != ''
+    if: vars.DEMO_INDEXER_URL != ''
     env:
       INDEXER_URL: ${{ vars.DEMO_INDEXER_URL }}
-      RELAYER_URL: ${{ vars.DEMO_RELAYER_URL }}
     steps:
       - name: Wake the indexer and wait until it has caught up
         run: |
@@ -39,6 +46,13 @@ jobs:
           echo "::error::The indexer did not report ready within the time limit."
           exit 1
 
+  check-relayer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: vars.DEMO_RELAYER_URL != '' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '53 4 * * *')
+    env:
+      RELAYER_URL: ${{ vars.DEMO_RELAYER_URL }}
+    steps:
       - name: Check the relayer is up and funded
         run: |
           body=$(curl -sf --max-time 90 --retry 5 --retry-delay 10 --retry-all-errors "$RELAYER_URL/health")

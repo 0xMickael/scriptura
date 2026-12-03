@@ -8,11 +8,27 @@ const LABEL: Record<ServiceState, string> = {
   ready: "ready",
 };
 
-/** Explains the wait while the free-hosted relayer and indexer wake up; hidden once both are up. */
+/**
+ * Explains the wait while the free-hosted relayer and indexer wake up. Once both answer and the
+ * indexer is only catching up, a quieter note replaces the banner: the app is usable, only the
+ * latest transactions are not in the history yet.
+ */
 export function WakeBanner() {
-  const { status, visible, slow } = useServiceWake();
-  if (!visible) return null;
+  const { status, phase } = useServiceWake();
+  if (phase === "hidden") return null;
 
+  if (phase === "syncing") {
+    return (
+      <div className="wake-banner wake-banner-quiet" role="status" aria-live="polite">
+        <p>
+          <strong>History is catching up with the chain.</strong> Recent transactions can take a few minutes to
+          appear in it; balances are already up to date.
+        </p>
+      </div>
+    );
+  }
+
+  const slow = phase === "slow";
   return (
     <div className={`wake-banner${slow ? " wake-banner-slow" : ""}`} role="status" aria-live="polite">
       {!slow && <Spinner />}

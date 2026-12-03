@@ -58,8 +58,8 @@ unfreezing a bank. It runs 128 sequences of 64 actions.
 | `invariant/Invariants.t.sol` | 1 campaign | I1–I5 and I7 |
 
 The relayer's 33 tests cover intent validation and hashing, the cache of recent intents and
-the rate limits behind a proxy. The front's 32 tests cover role detection, ratios, amount
-parsing, intent building and the service checks.
+the rate limits behind a proxy. The front's 37 tests cover role detection, ratios, amount
+parsing, intent building, the service checks and what the wake-up banner shows.
 
 The full flow was also run by hand against the Sepolia deployment, through the local stack
 and the hosted demo, with new wallets holding no Sepolia ETH: joining each bank, paying

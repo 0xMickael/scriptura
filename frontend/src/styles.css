@@ -636,3 +636,9 @@ select:focus {
     width: calc(100% - 32px);
   }
 }
+.wake-banner-quiet {
+  padding: 8px 14px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 13px;
+}

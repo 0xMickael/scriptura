@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
-import { allReady, probeIndexer, probeRelayer, type ServiceState, type ServicesStatus } from "../lib/services";
+import {
+  probeIndexer,
+  probeRelayer,
+  wakePhase,
+  type ServiceState,
+  type ServicesStatus,
+  type WakePhase,
+} from "../lib/services";
 
 const RETRY_MS = 3_000;
 /** Local services answer at once: no banner flash unless something is still down after this. */
 const GRACE_MS = 1_500;
-/** Past this, a sleeping instance should have woken up: say the services may be down. */
+/** Past this, a sleeping instance should have woken up: say the services may be down. A catch-up
+ *  can legitimately take longer, so the delay only applies to a service that does not answer. */
 const SLOW_MS = 120_000;
 
 /**
@@ -14,7 +22,7 @@ const SLOW_MS = 120_000;
  * for up to a minute, which must not delay the other), and polling stops once it is ready: later
  * outages surface through the relayer calls and the indexer queries themselves.
  */
-export function useServiceWake(): { status: ServicesStatus; visible: boolean; slow: boolean } {
+export function useServiceWake(): { status: ServicesStatus; phase: WakePhase } {
   const [status, setStatus] = useState<ServicesStatus>({ relayer: "waking", indexer: "waking" });
   const [graceOver, setGraceOver] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -45,6 +53,5 @@ export function useServiceWake(): { status: ServicesStatus; visible: boolean; sl
     };
   }, []);
 
-  const ready = allReady(status);
-  return { status, visible: graceOver && !ready, slow: slow && !ready };
+  return { status, phase: wakePhase(status, graceOver, slow) };
 }

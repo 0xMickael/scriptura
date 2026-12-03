@@ -117,7 +117,8 @@ React with wagmi and viem. The connected address is matched to a role by reading
 and one of five dashboards is shown: observer, client, bank operator, StableCo or central
 bank. **Explore as** opens the others read-only. Balances and ratios come from the chain,
 history from the indexer. At load the front calls the relayer and the indexer, which wakes
-them on free hosting, and shows a banner until both answer.
+them on free hosting, and shows a banner until both answer, then a smaller note while the
+indexer catches up.
 
 ## Hosting
 
@@ -128,9 +129,12 @@ them on free hosting, and shows a banner until both answer.
 | Indexer | Render, free plan | Same sleep rule; holds the indexer's RPC URLs and database URL |
 | Database | Neon, free plan | Suspends when idle |
 
-A sleeping service takes up to a minute to wake. A daily GitHub Actions workflow
-([`wake-demo.yml`](../.github/workflows/wake-demo.yml)) wakes the indexer, so its catch-up
-stays within PublicNode's window, and fails if the relayer runs low on gas.
+A sleeping service takes up to a minute to wake, and the indexer must then catch up on every
+block it missed. On the free instance's 0.1 CPU this is slow: 28 hours of blocks took about
+five minutes. A GitHub Actions workflow
+([`wake-demo.yml`](../.github/workflows/wake-demo.yml)) therefore wakes the indexer every hour,
+so a visitor's wake-up has at most about an hour of blocks to catch up, and checks once a day
+that the relayer is up and funded.
 
 ## Deployment on Sepolia
 

@@ -97,9 +97,10 @@ few times a week.
 ## D12 — Two RPC endpoints for the indexer
 
 A free Infura key keeps every log but answered too slowly on its own: a 281-block catch-up
-stalled. PublicNode is fast but keeps about two days of logs. Together they catch up in
-seconds, and a daily wake-up keeps catch-ups within PublicNode's window. Each deployed commit
-gets its own database schema, so a restarted indexer resumes instead of rebuilding.
+stalled. PublicNode is fast but keeps about two days of logs. Together they serve every
+range. An hourly wake-up keeps each catch-up short, which matters on the free instance's 0.1
+CPU: 28 hours of blocks took about five minutes. Each deployed commit gets its own database
+schema, so a restarted indexer resumes instead of rebuilding.
 
 *Rejected:* Alchemy's free plan (10 blocks per log query), dRPC's free plan (no Sepolia), a
 paid plan.

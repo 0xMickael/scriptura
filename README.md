@@ -69,7 +69,7 @@ cd scriptura && make test
 and an invariant campaign that checks six properties after every random payment, mint,
 redemption or freeze, such as "a payment never creates central bank money" and "sEUR is
 always fully backed". `forge test` counts the campaign as one test. The relayer and the
-front add 65 tests. See [docs/testing.md](docs/testing.md).
+front add 70 tests. See [docs/testing.md](docs/testing.md).
 
 ## What I learned
 

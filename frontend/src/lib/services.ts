@@ -44,3 +44,20 @@ export async function probeIndexer(fetchFn: Fetch = defaultFetch, timeoutMs = PR
 export function allReady(status: ServicesStatus): boolean {
   return status.relayer === "ready" && status.indexer === "ready";
 }
+
+/**
+ * What the page should say about the services:
+ * - "hidden": everything answers, or the first probes are still within their grace period;
+ * - "waking": a service does not answer yet (asleep or spinning up);
+ * - "slow": a service still does not answer after the slow delay, so it may be down;
+ * - "syncing": both answer and the indexer is catching up. History is already served, but the
+ *   latest transactions appear only once the catch-up ends; this is not an outage.
+ */
+export type WakePhase = "hidden" | "waking" | "slow" | "syncing";
+
+export function wakePhase(status: ServicesStatus, graceOver: boolean, slowDelayPassed: boolean): WakePhase {
+  if (!graceOver) return "hidden";
+  if (status.relayer === "waking" || status.indexer === "waking") return slowDelayPassed ? "slow" : "waking";
+  if (status.indexer === "syncing") return "syncing";
+  return "hidden";
+}
